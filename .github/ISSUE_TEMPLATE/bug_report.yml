@@ -1,0 +1,68 @@
+name: Bug 反馈
+description: 反馈工具运行异常、崩溃、特征码失效或帧率未生效等问题
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: 感谢反馈！请尽量提供完整环境信息，方便我们快速复现和定位问题。
+
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述
+      description: 请简明描述遇到的问题，以及期望的正常表现。
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开 PetitPlanetFpsUnlocker.exe
+        2. 设置目标帧率为 120
+        3. 点击启动游戏
+        4. 出现错误提示：...
+    validations:
+      required: true
+
+  - type: input
+    id: tool_version
+    attributes:
+      label: 工具版本
+      placeholder: 例如 v1.0.0 或自行编译的 commit
+    validations:
+      required: true
+
+  - type: input
+    id: unity_info
+    attributes:
+      label: 界面底部「引擎信息」与「状态」文字
+      description: 可直接复制工具底部的状态栏文字（注意不要包含个人隐私路径）。
+      placeholder: 例如：Unity 2022.3.43f1 (0) | 未匹配到帧率特征码
+    validations:
+      required: true
+
+  - type: dropdown
+    id: server_region
+    attributes:
+      label: 游戏客户端区服
+      options:
+        - PC 国服
+        - PC 国际服
+        - 其他
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我已确认在游戏「设置 → 图像」中关闭了垂直同步
+          required: false
+        - label: 我已确认是通过本工具直接启动游戏，而非先从官方启动器启动
+          required: false
+        - label: 我已检查提交内容，不包含个人账号或隐私信息
+          required: true
