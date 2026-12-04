@@ -1,49 +1,53 @@
-# 星布谷地帧率解锁工具 (PetitPlanet FPS Unlocker)
+# PetitPlanet FPS Unlocker
 
-一款轻量、零依赖的 Windows 独立小工具，用于解锁《星布谷地》（Petit Planet）PC 端的默认帧率上限，支持 `30 ~ 360 FPS` 自由调节与系统托盘常驻。
+<p align="center">
+  <strong>English</strong> | <a href="README.zh-CN.md">简体中文</a>
+</p>
 
-## 功能特性
+A lightweight, zero-dependency Windows utility that unlocks the frame rate cap in **Petit Planet (星布谷地)** on PC, featuring real-time `30–360 FPS` adjustment and system tray support.
 
-- **开箱即用，零依赖**：单文件原生 x64 程序（约 26 KB），直接基于 Windows 自带的 .NET Framework 4.8 运行，无需安装额外运行时。
-- **实时调节帧率**：支持滑块、数字输入与 `60 / 90 / 120 / 144 / 165 / 240` 一键预设，**游戏运行中也可随时修改**。
-- **一键启动与记忆路径**：自动将游戏路径、目标帧率与偏好保存在同目录 `config.ini` 中，下次打开一键启动。
-- **系统托盘常驻**：支持启动游戏后自动最小化到托盘、关闭窗口时隐藏到托盘，右键托盘图标即可快捷切换帧率。
-- **动态特征码扫描与安全校验**：启动前扫描本地 `UnityPlayer.dll` 动态解析 Unity `Application.targetFrameRate` 偏移，并校验其初始值为 `-1`，避免因版本差异误写内存。
+## Features
 
-## 界面一览
+- **Zero Dependencies & Tiny Footprint**: Single native x64 executable (~28 KB) powered by Windows built-in .NET Framework 4.8 — no extra runtime required.
+- **Real-Time FPS Control**: Adjust your target frame rate anywhere from `30` to `360 FPS` using the slider, numeric input, or one-click presets (`60 / 90 / 120 / 144 / 165 / 240`), even while the game is running.
+- **One-Click Launch & Saved Config**: Remembers your game path, target FPS, optional launch arguments, and tray preferences in a local `config.ini`.
+- **System Tray Support**: Automatically minimizes to the system tray on launch or window close, with a right-click menu for quick FPS switching.
+- **Dynamic Pattern Scanning & Safety Guard**: Scans your local `UnityPlayer.dll` to dynamically locate Unity's `Application.targetFrameRate` RVA and verifies its `.data` initial value is `-1` before writing.
+
+## Interface Preview
 
 ```text
 +------------------------------------------------------------------+
 |  星布谷地 帧率解锁工具                                       [_][X] |
 +------------------------------------------------------------------+
-|  游戏主程序路径（PetitPlanet.exe）：                               |
-|  [ <你的游戏安装目录>\PetitPlanet.exe                ] [ 浏览... ] |
+|  Game Executable Path (PetitPlanet.exe):                         |
+|  [ <Your Game Folder>\PetitPlanet.exe                ] [Browse...] |
 |                                                                  |
-|  +-- 目标帧率设置（当前：120 FPS，游戏运行中可实时调整）----------+ |
+|  +-- Target FPS (Current: 120 FPS, adjustable while running) ---+ |
 |  |  |========O========================|    [ 120 v ]             | |
 |  |  [60 FPS] [90 FPS] [120 FPS] [144 FPS] [165 FPS] [240 FPS]    | |
 |  +---------------------------------------------------------------+ |
-|  可选启动参数：[                                                ]  |
-|  [v] 启动游戏后自动最小化到系统托盘    [v] 点关闭按钮时隐藏到托盘     |
+|  Optional Launch Args: [                                        ]  |
+|  [v] Minimize to tray on launch      [v] Hide to tray on close     |
 |                                                                  |
-|  [                 启动《星布谷地》并解锁帧率                     ] |
+|  [               Launch Petit Planet & Unlock FPS                ] |
 |                                                                  |
-|  使用提示：请在游戏「设置 → 图像」中关闭垂直同步，并由本工具直接启动游戏。 |
-|  状态：就绪                                                       |
-|  引擎信息：Unity 2022.3.43f1 (0) | 特征码已就绪 (RVA: 0x1E01E60)   |
+|  Tip: Disable VSync in-game and launch the game via this tool.     |
+|  Status: Ready                                                     |
+|  Engine: Unity 2022.3.43f1 (0) | Pattern Ready (RVA: 0x1E01E60)    |
 +------------------------------------------------------------------+
 ```
 
-## 安装方法
+## Installation
 
-### 方式一：直接下载（推荐）
+### Option 1: Download Prebuilt Binary (Recommended)
 
-1. 前往本仓库的 [Releases](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases) 页面下载最新版本的 `PetitPlanetFpsUnlocker.exe`。
-2. 放在任意文件夹（或者直接放到游戏安装目录下即可自动识别 `PetitPlanet.exe`）。
+1. Download the latest `PetitPlanetFpsUnlocker.exe` from the [Releases](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases) page.
+2. Place it in any folder (or directly inside your game installation folder to auto-detect `PetitPlanet.exe`).
 
-### 方式二：从源码编译
+### Option 2: Build from Source
 
-无需安装 Visual Studio 或额外 SDK，Windows 10/11 系统自带的编译器即可完成构建：
+No Visual Studio or extra .NET SDK is required — Windows 10/11 includes the 64-bit C# compiler out of the box:
 
 ```powershell
 git clone https://github.com/Sakuralwq/petit-planet-fps-unlocker.git
@@ -51,51 +55,51 @@ cd petit-planet-fps-unlocker
 powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1
 ```
 
-编译完成后，可执行文件位于 `dist\PetitPlanetFpsUnlocker.exe`。
+The compiled executable will be generated at `dist\PetitPlanetFpsUnlocker.exe`.
 
-## 使用方法
+## Usage
 
-1. 双击运行 `PetitPlanetFpsUnlocker.exe`（程序会自动弹出 UAC 提示以管理员身份运行）。
-2. 首次使用时点击 **「浏览...」** 选择游戏安装目录下的 `PetitPlanet.exe`（状态栏显示「特征码已就绪」即可）。
-3. 拖动滑块或点击预设按钮设置目标帧率（推荐设为显示器刷新率，G-Sync/FreeSync 显示器推荐设为「刷新率 - 3」）。
-4. **不要先从官方启动器打开游戏**，直接点击 **「启动《星布谷地》并解锁帧率」**。
-5. 进入游戏后，在 **设置 → 图像** 中**关闭垂直同步（VSync）**，即可看到帧率突破上限。
+1. Double-click `PetitPlanetFpsUnlocker.exe` (accept the UAC Administrator prompt).
+2. On first run, click **Browse (`浏览...`)** and select `PetitPlanet.exe` inside your game directory (confirm the bottom status shows the Unity version and pattern ready).
+3. Choose your desired target FPS (for G-Sync / FreeSync monitors, setting `Refresh Rate - 3` is recommended).
+4. **Do not launch the game from the official launcher first** — click the main launch button inside this tool instead.
+5. In-game, open **Settings → Graphics** and **turn OFF VSync** so Unity honors the unlocked frame rate.
 
-## 配置说明
+## Configuration
 
-程序会在同目录自动生成并读取 `config.ini`（UTF-8 编码），你也可以手动编辑：
+Settings are automatically saved to `config.ini` (UTF-8) next to the executable:
 
-| 配置项 | 类型 | 默认值 | 说明 |
+| Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `GamePath` | string | 自动检测同目录或空 | `PetitPlanet.exe` 的完整路径 |
-| `TargetFps` | int | `120` | 目标帧率，有效范围 `30` ~ `360` |
-| `MinimizeOnLaunch` | bool | `True` | 启动游戏后是否自动最小化到系统托盘 |
-| `MinimizeToTrayOnClose` | bool | `True` | 点击右上角关闭按钮时是否隐藏到托盘（完全退出请右键托盘菜单选择「退出程序」） |
-| `LaunchArgs` | string | 空 | 透传给游戏主程序的可选启动参数（例如 `-popupwindow`） |
+| `GamePath` | string | Auto-detected or empty | Full path to `PetitPlanet.exe` |
+| `TargetFps` | int | `120` | Target frame rate (`30`–`360`) |
+| `MinimizeOnLaunch` | bool | `True` | Automatically hide to the system tray after launching the game |
+| `MinimizeToTrayOnClose` | bool | `True` | Hide to tray when clicking the window close button (exit via tray menu) |
+| `LaunchArgs` | string | Empty | Optional command-line arguments passed to the game (e.g., `-popupwindow`) |
 
-## 常见问题 (FAQ)
+## FAQ
 
-### 1. 解锁后帧率还是停在 60 或显示器刷新率？
-请检查以下两项：
-- 游戏内 **设置 → 图像 → 垂直同步** 是否已**关闭**（Unity 在开启垂直同步时会忽略 `targetFrameRate`）。
-- 游戏是否由**本工具直接启动**（如果先通过启动器启动游戏，本工具无法接管已有进程）。
+### 1. Why is my FPS still capped at 60 or my monitor's refresh rate?
+Please verify two things:
+- **VSync is turned OFF** in the game's Graphics settings (Unity ignores `Application.targetFrameRate` whenever `vSyncCount > 0`).
+- You **launched the game through this tool** rather than attaching to an already running instance.
 
-### 2. 关闭垂直同步后担心画面撕裂怎么办？
-- **有 G-Sync / FreeSync 显示器**：游戏内关闭垂直同步 + 显卡控制面板开启 G-Sync/FreeSync + 本工具目标帧率设为「显示器刷新率 - 3」（如 144Hz 设 `141`）。
-- **普通显示器**：游戏内关闭垂直同步；若撕裂明显，可在 NVIDIA 控制面板 / AMD 驱动中单独为 `PetitPlanet.exe` 开启快速同步（Fast Sync）。
+### 2. How do I avoid screen tearing with VSync disabled?
+- **G-Sync / FreeSync monitors**: Disable in-game VSync, enable G-Sync/FreeSync in your GPU control panel, and set Target FPS to `Refresh Rate - 3` (e.g., `141` for 144Hz).
+- **Standard monitors**: Disable in-game VSync; if tearing is noticeable, enable **Fast Sync** (NVIDIA) or driver-level sync for `PetitPlanet.exe` in your GPU driver panel.
 
-### 3. 为什么需要管理员权限？杀毒软件误报怎么办？
-游戏启动及跨进程读取/写入 Unity 的 `targetFrameRate` 数值需要管理员权限。由于工具使用 `WriteProcessMemory` 修改本地帧率参数，部分杀毒软件可能会产生启发式误报；本项目完全开源且代码简短，你可以直接审阅 `src/` 下的全部源码并自行通过 `scripts/build.ps1` 编译。
+### 3. Why does it ask for Administrator privileges / trigger antivirus warnings?
+Launching the game and reading/writing Unity's `targetFrameRate` memory across processes requires elevated privileges, which some antivirus tools may flag heuristically. The entire codebase is concise and open source under `src/` — you are welcome to inspect it and compile it yourself via `scripts/build.ps1`.
 
-### 4. 游戏版本更新后提示「未匹配到帧率特征码」？
-说明游戏更新了 `UnityPlayer.dll` 引擎版本，当前特征码已失效。请前往 Issues 反馈新的 Unity 版本号，或参考 [CONTRIBUTING.md](CONTRIBUTING.md) 提交特征码适配 PR。
+### 4. What if a game update breaks pattern matching?
+If the game upgrades its Unity engine version and the tool reports a pattern mismatch, please open an issue with the new Unity version shown in the status bar, or submit a PR following [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## 参与贡献
+## Contributing
 
-欢迎通过 Issue 反馈问题、提出功能建议，或直接提交 Pull Request！详细开发与提交流程请查看 [贡献指南 (CONTRIBUTING.md)](CONTRIBUTING.md)。
+Bug reports, feature suggestions, and Pull Requests are very welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, coding conventions, and PR guidelines.
 
-## 许可证与免责声明
+## License & Disclaimer
 
-- 本项目基于 [MIT License](LICENSE) 开源。
-- 本工具仅修改 Unity 引擎本地 `Application.targetFrameRate` 整数参数，不修改磁盘上的游戏文件，也不包含任何绕过安全保护机制的逻辑。
-- 任何第三方辅助工具在联网游戏中均可能存在触发风控的风险，请自行评估并承担使用责任。
+- Released under the [MIT License](LICENSE).
+- This tool only modifies Unity's local `Application.targetFrameRate` integer in memory. It does not modify game files on disk and does not bypass or tamper with any security/anti-cheat systems.
+- Using any third-party memory utility with online games carries inherent risk under game Terms of Service. Use at your own discretion.
