@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Drawing;
 using System.IO;
+using System.Threading;
 using System.Windows.Forms;
 
 namespace PetitPlanetFpsUnlocker
@@ -24,6 +26,7 @@ namespace PetitPlanetFpsUnlocker
         private readonly AppConfig _config;
         private readonly FpsUnlockerEngine _engine;
         private readonly Dictionary<int, Button> _presetButtons = new Dictionary<int, Button>();
+        private readonly List<Font> _ownedFonts = new List<Font>();
 
         private TextBox _txtGamePath;
         private Button _btnBrowse;
@@ -40,28 +43,56 @@ namespace PetitPlanetFpsUnlocker
         private NotifyIcon _trayIcon;
         private ContextMenuStrip _trayMenu;
         private ToolStripMenuItem _trayStatusItem;
+        private ToolStripMenuItem _trayLaunchItem;
         private Icon _customAppIcon;
+        private ToolTip _toolTip;
+        private System.Windows.Forms.Timer _fpsSaveTimer;
+        private System.Windows.Forms.Timer _pollExitTimer;
         private bool _forceExit;
         private bool _updatingFpsControls;
+        private bool _loadingUi;
+        private bool _isLaunching;
+        private bool _configDirty;
+        private int _engineInfoRequestSeq;
 
         public MainForm()
         {
-            _config = AppConfig.Load();
+            string configWarning;
+            _config = AppConfig.Load(out configWarning);
             _engine = new FpsUnlockerEngine();
             _engine.TargetFps = _config.TargetFps;
             _engine.StatusChanged += OnEngineStatusChanged;
+            _engine.StateChanged += OnEngineStateChanged;
             _engine.GameExited += OnEngineGameExited;
 
             InitializeComponent();
             InitializeTray();
             LoadConfigToUi();
+
+            if (!string.IsNullOrEmpty(configWarning))
+            {
+                DiagLogger.LogConfigEvent("Load", true, configWarning);
+                UpdateStatus(configWarning, isError: false, isWarning: true);
+            }
+        }
+
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
             RefreshEngineInfo();
+        }
+
+        private Font CreateOwnedFont(string familyName, float emSize, FontStyle style)
+        {
+            var font = new Font(familyName, emSize, style);
+            _ownedFonts.Add(font);
+            return font;
         }
 
         private void InitializeComponent()
         {
             Text = "星布谷地 帧率解锁工具";
-            Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Regular);
+            Font = CreateOwnedFont("Microsoft YaHei UI", 9.5f, FontStyle.Regular);
             AutoScaleMode = AutoScaleMode.Font;
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
@@ -125,8 +156,28 @@ namespace PetitPlanetFpsUnlocker
             };
             _trackFps.ValueChanged += (s, e) =>
             {
-                if (!_updatingFpsControls)
-                    SetTargetFps(_trackFps.Value);
+                if (!_updatingFpsControls && !_loadingUi)
+                    SetTargetFps(_trackFps.Value, save: true);
+            };
+            _trackFps.MouseUp += (s, e) =>
+            {
+                CommitPendingFpsInput();
+                FlushPendingConfigSave();
+            };
+            _trackFps.MouseCaptureChanged += (s, e) =>
+            {
+                CommitPendingFpsInput();
+                FlushPendingConfigSave();
+            };
+            _trackFps.KeyUp += (s, e) =>
+            {
+                CommitPendingFpsInput();
+                FlushPendingConfigSave();
+            };
+            _trackFps.Leave += (s, e) =>
+            {
+                CommitPendingFpsInput();
+                FlushPendingConfigSave();
             };
             _grpFps.Controls.Add(_trackFps);
 
@@ -141,8 +192,13 @@ namespace PetitPlanetFpsUnlocker
             };
             _numFps.ValueChanged += (s, e) =>
             {
-                if (!_updatingFpsControls)
-                    SetTargetFps((int)_numFps.Value);
+                if (!_updatingFpsControls && !_loadingUi)
+                    SetTargetFps((int)_numFps.Value, save: true);
+            };
+            _numFps.Leave += (s, e) =>
+            {
+                CommitPendingFpsInput();
+                FlushPendingConfigSave();
             };
             _grpFps.Controls.Add(_numFps);
 
@@ -163,7 +219,12 @@ namespace PetitPlanetFpsUnlocker
                     Cursor = Cursors.Hand
                 };
                 btn.FlatAppearance.BorderColor = Color.FromArgb(203, 213, 225);
-                btn.Click += (s, e) => SetTargetFps(presetVal);
+                btn.Click += (s, e) =>
+                {
+                    SetTargetFps(presetVal, save: true);
+                    CommitPendingFpsInput();
+                    FlushPendingConfigSave();
+                };
                 _grpFps.Controls.Add(btn);
                 _presetButtons[presetVal] = btn;
                 px += btnW + btnGap;
@@ -187,8 +248,10 @@ namespace PetitPlanetFpsUnlocker
             };
             _txtLaunchArgs.Leave += (s, e) =>
             {
+                if (_loadingUi)
+                    return;
                 _config.LaunchArgs = _txtLaunchArgs.Text.Trim();
-                _config.Save();
+                SaveConfigSafely();
             };
             Controls.Add(_txtLaunchArgs);
             y += 34;
@@ -201,8 +264,10 @@ namespace PetitPlanetFpsUnlocker
             };
             _chkMinimizeOnLaunch.CheckedChanged += (s, e) =>
             {
+                if (_loadingUi)
+                    return;
                 _config.MinimizeOnLaunch = _chkMinimizeOnLaunch.Checked;
-                _config.Save();
+                SaveConfigSafely();
             };
             Controls.Add(_chkMinimizeOnLaunch);
 
@@ -214,8 +279,10 @@ namespace PetitPlanetFpsUnlocker
             };
             _chkMinimizeOnClose.CheckedChanged += (s, e) =>
             {
+                if (_loadingUi)
+                    return;
                 _config.MinimizeToTrayOnClose = _chkMinimizeOnClose.Checked;
-                _config.Save();
+                SaveConfigSafely();
             };
             Controls.Add(_chkMinimizeOnClose);
             y += 34;
@@ -229,7 +296,7 @@ namespace PetitPlanetFpsUnlocker
                 BackColor = ColorPrimary,
                 ForeColor = Color.White,
                 FlatStyle = FlatStyle.Flat,
-                Font = new Font("Microsoft YaHei UI", 10.5f, FontStyle.Bold),
+                Font = CreateOwnedFont("Microsoft YaHei UI", 10.5f, FontStyle.Bold),
                 Cursor = Cursors.Hand
             };
             _btnLaunch.FlatAppearance.BorderSize = 0;
@@ -244,7 +311,7 @@ namespace PetitPlanetFpsUnlocker
                 Location = new Point(pad, y),
                 Size = new Size(contentW, 20),
                 ForeColor = ColorTextMuted,
-                Font = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Regular)
+                Font = CreateOwnedFont("Microsoft YaHei UI", 8.5f, FontStyle.Regular)
             };
             Controls.Add(lblTip);
             y += 22;
@@ -254,7 +321,8 @@ namespace PetitPlanetFpsUnlocker
                 Text = "状态：就绪",
                 Location = new Point(pad, y),
                 Size = new Size(contentW, 22),
-                ForeColor = ColorPrimary
+                ForeColor = ColorPrimary,
+                AutoEllipsis = true
             };
             Controls.Add(_lblStatus);
             y += 24;
@@ -265,9 +333,26 @@ namespace PetitPlanetFpsUnlocker
                 Location = new Point(pad, y),
                 Size = new Size(contentW, 22),
                 ForeColor = ColorTextMuted,
-                Font = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Regular)
+                Font = CreateOwnedFont("Microsoft YaHei UI", 8.5f, FontStyle.Regular),
+                AutoEllipsis = true
             };
             Controls.Add(_lblEngineInfo);
+
+            _toolTip = new ToolTip
+            {
+                AutoPopDelay = 12000,
+                InitialDelay = 300,
+                ReshowDelay = 150,
+                ShowAlways = true
+            };
+            _toolTip.SetToolTip(_lblStatus, _lblStatus.Text);
+            _toolTip.SetToolTip(_lblEngineInfo, _lblEngineInfo.Text);
+
+            _fpsSaveTimer = new System.Windows.Forms.Timer { Interval = 400 };
+            _fpsSaveTimer.Tick += (s, e) => FlushPendingConfigSave();
+
+            _pollExitTimer = new System.Windows.Forms.Timer { Interval = 2000 };
+            _pollExitTimer.Tick += OnPollExitTimerTick;
         }
 
         private void InitializeTray()
@@ -279,17 +364,22 @@ namespace PetitPlanetFpsUnlocker
             _trayMenu.Items.Add(new ToolStripSeparator());
 
             var showItem = new ToolStripMenuItem("显示主窗口", null, (s, e) => RestoreFromTray());
-            showItem.Font = new Font(showItem.Font, FontStyle.Bold);
+            showItem.Font = CreateOwnedFont(showItem.Font.FontFamily.Name, showItem.Font.Size, FontStyle.Bold);
             _trayMenu.Items.Add(showItem);
 
-            var launchItem = new ToolStripMenuItem("启动游戏并解锁", null, OnLaunchClick);
-            _trayMenu.Items.Add(launchItem);
+            _trayLaunchItem = new ToolStripMenuItem("启动游戏并解锁", null, OnLaunchClick);
+            _trayMenu.Items.Add(_trayLaunchItem);
 
             var fpsSubMenu = new ToolStripMenuItem("快捷切换帧率");
             foreach (int preset in PresetFpsValues)
             {
                 int val = preset;
-                fpsSubMenu.DropDownItems.Add(val + " FPS", null, (s, e) => SetTargetFps(val));
+                fpsSubMenu.DropDownItems.Add(val + " FPS", null, (s, e) =>
+                {
+                    SetTargetFps(val, save: true);
+                    CommitPendingFpsInput();
+                    FlushPendingConfigSave();
+                });
             }
             _trayMenu.Items.Add(fpsSubMenu);
 
@@ -312,69 +402,135 @@ namespace PetitPlanetFpsUnlocker
 
         private void LoadConfigToUi()
         {
-            _txtGamePath.Text = _config.GamePath;
-            _txtLaunchArgs.Text = _config.LaunchArgs;
-            _chkMinimizeOnLaunch.Checked = _config.MinimizeOnLaunch;
-            _chkMinimizeOnClose.Checked = _config.MinimizeToTrayOnClose;
-            SetTargetFps(_config.TargetFps, save: false);
-            UpdateAppIconFromGame();
+            _loadingUi = true;
+            try
+            {
+                _txtGamePath.Text = _config.GamePath;
+                _txtLaunchArgs.Text = _config.LaunchArgs;
+                _chkMinimizeOnLaunch.Checked = _config.MinimizeOnLaunch;
+                _chkMinimizeOnClose.Checked = _config.MinimizeToTrayOnClose;
+                SetTargetFps(_config.TargetFps, save: false);
+                UpdateAppIconFromGame();
+            }
+            finally
+            {
+                _loadingUi = false;
+            }
+        }
+
+        private bool SaveConfigSafely()
+        {
+            string saveErr;
+            if (_config.Save(out saveErr))
+            {
+                _configDirty = false;
+                return true;
+            }
+
+            if (string.IsNullOrEmpty(saveErr))
+                saveErr = "保存配置失败。";
+
+            DiagLogger.LogConfigEvent("Save", false, saveErr);
+            UpdateStatus(saveErr, isError: false, isWarning: true);
+            return false;
+        }
+
+        private bool FlushPendingConfigSave()
+        {
+            if (_fpsSaveTimer != null)
+                _fpsSaveTimer.Stop();
+
+            if (!_configDirty)
+                return true;
+
+            return SaveConfigSafely();
         }
 
         private void ApplyGamePath(string path)
         {
             _txtGamePath.Text = path;
-            _config.GamePath = path;
-            _config.Save();
+            if (AppConfig.IsSafePathString(path))
+            {
+                _config.GamePath = path;
+                SaveConfigSafely();
+            }
             RefreshEngineInfo();
             UpdateAppIconFromGame();
         }
 
         private void UpdateAppIconFromGame()
         {
+            Icon newIcon = null;
             try
             {
-                if (!string.IsNullOrEmpty(_config.GamePath) && File.Exists(_config.GamePath))
+                if (!string.IsNullOrEmpty(_config.GamePath) &&
+                    AppConfig.IsSafePathString(_config.GamePath) &&
+                    File.Exists(_config.GamePath))
                 {
-                    Icon extracted = Icon.ExtractAssociatedIcon(_config.GamePath);
-                    if (extracted != null)
-                    {
-                        Icon oldIcon = _customAppIcon;
-                        _customAppIcon = extracted;
-                        Icon = extracted;
-                        if (_trayIcon != null)
-                            _trayIcon.Icon = extracted;
-                        if (oldIcon != null)
-                            oldIcon.Dispose();
-                    }
+                    newIcon = Icon.ExtractAssociatedIcon(_config.GamePath);
                 }
             }
-            catch
+            catch (IOException)
             {
-                // Keep default application icon if extraction fails
+                newIcon = null;
             }
+            catch (UnauthorizedAccessException)
+            {
+                newIcon = null;
+            }
+            catch (ArgumentException)
+            {
+                newIcon = null;
+            }
+            catch (Win32Exception)
+            {
+                newIcon = null;
+            }
+
+            Icon oldIcon = _customAppIcon;
+            _customAppIcon = newIcon;
+            Icon displayIcon = newIcon != null ? newIcon : SystemIcons.Application;
+            Icon = displayIcon;
+            if (_trayIcon != null)
+                _trayIcon.Icon = displayIcon;
+
+            if (oldIcon != null)
+                oldIcon.Dispose();
         }
 
         private void SetTargetFps(int fps, bool save = true)
         {
-            fps = Math.Max(AppConfig.MinFps, Math.Min(AppConfig.MaxFps, fps));
+            int clamped = AppConfig.ClampFps(fps);
             _updatingFpsControls = true;
             try
             {
-                _trackFps.Value = fps;
-                _numFps.Value = fps;
+                _trackFps.Value = clamped;
+                _numFps.Value = clamped;
             }
             finally
             {
                 _updatingFpsControls = false;
             }
 
-            _grpFps.Text = string.Format("目标帧率设置（当前：{0} FPS，游戏运行中可实时调整）", fps);
-            HighlightActivePresetButton(fps);
+            _grpFps.Text = string.Format("目标帧率设置（当前：{0} FPS，游戏运行中可实时调整）", clamped);
+            HighlightActivePresetButton(clamped);
 
-            _engine.TargetFps = fps;
-            _config.TargetFps = fps;
+            bool changed = _engine.TargetFps != clamped;
+            _engine.TargetFps = clamped;
+            _config.TargetFps = clamped;
             if (save)
-                _config.Save();
+            {
+                _configDirty = true;
+                if (_fpsSaveTimer != null)
+                {
+                    _fpsSaveTimer.Stop();
+                    _fpsSaveTimer.Start();
+                }
+            }
+
+            // When game is already running and initialized, show pending state until WriteProcessMemory confirms success
+            if (changed && _engine.IsRunning && _engine.IsInitialized)
+                UpdateStatus(string.Format("正在应用 {0} FPS...", clamped), isError: false, isWarning: false);
         }
 
         private void HighlightActivePresetButton(int currentFps)
@@ -388,36 +544,103 @@ namespace PetitPlanetFpsUnlocker
             }
         }
 
+        private void UpdateEngineInfoLabel(string text, Color color)
+        {
+            _lblEngineInfo.Text = text;
+            _lblEngineInfo.ForeColor = color;
+            if (_toolTip != null)
+                _toolTip.SetToolTip(_lblEngineInfo, text);
+        }
+
         private void RefreshEngineInfo()
         {
+            int reqSeq = Interlocked.Increment(ref _engineInfoRequestSeq);
             string gamePath = _txtGamePath.Text.Trim();
+
             if (string.IsNullOrEmpty(gamePath))
             {
-                _lblEngineInfo.Text = "引擎信息：首次使用请点击右上角「浏览...」选择 PetitPlanet.exe";
-                _lblEngineInfo.ForeColor = ColorWarning;
+                UpdateEngineInfoLabel("引擎信息：首次使用请点击右上角「浏览...」选择 PetitPlanet.exe", ColorWarning);
                 return;
             }
 
-            if (!File.Exists(gamePath))
+            if (!AppConfig.IsSafePathString(gamePath))
             {
-                _lblEngineInfo.Text = "引擎信息：指定路径不存在，请重新选择 PetitPlanet.exe";
-                _lblEngineInfo.ForeColor = ColorWarning;
+                UpdateEngineInfoLabel("引擎信息：路径包含非法字符，请重新选择 PetitPlanet.exe", ColorError);
                 return;
             }
 
-            string unityDll = Path.Combine(Path.GetDirectoryName(gamePath), "UnityPlayer.dll");
+            UpdateEngineInfoLabel("引擎信息：正在检查游戏引擎与特征码...", ColorTextMuted);
+
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                string infoText;
+                Color infoColor;
+                ComputeEngineInfo(gamePath, out infoText, out infoColor);
+
+                InvokeOnUiThread(delegate
+                {
+                    if (reqSeq != Thread.VolatileRead(ref _engineInfoRequestSeq))
+                        return;
+
+                    UpdateEngineInfoLabel(infoText, infoColor);
+                });
+            });
+        }
+
+        private static void ComputeEngineInfo(string gamePath, out string infoText, out Color infoColor)
+        {
+            string canonicalPath;
+            string pathErr;
+            if (!FpsUnlockerEngine.ValidateGameExecutablePath(gamePath, out canonicalPath, out pathErr))
+            {
+                infoText = "引擎信息：" + pathErr;
+                infoColor = (pathErr != null && pathErr.IndexOf("不存在", StringComparison.Ordinal) >= 0)
+                    ? ColorWarning
+                    : ColorError;
+                return;
+            }
+
+            string gameDir;
+            try
+            {
+                gameDir = Path.GetDirectoryName(canonicalPath);
+            }
+            catch (Exception ex)
+            {
+                infoText = "引擎信息：路径无效（" + ex.Message + "）";
+                infoColor = ColorError;
+                return;
+            }
+
+            if (string.IsNullOrEmpty(gameDir))
+            {
+                infoText = "引擎信息：指定路径不存在，请重新选择 PetitPlanet.exe";
+                infoColor = ColorWarning;
+                return;
+            }
+
+            string unityDll = Path.Combine(gameDir, "UnityPlayer.dll");
             uint rva;
             string ver;
+            bool isVerifiedVersion;
             string err;
-            if (FpsUnlockerEngine.ResolveFpsRva(unityDll, out rva, out ver, out err))
+            if (FpsUnlockerEngine.ResolveFpsRva(unityDll, out rva, out ver, out isVerifiedVersion, out err))
             {
-                _lblEngineInfo.Text = string.Format("引擎信息：Unity {0} | 特征码已就绪 (RVA: 0x{1:X})", ver, rva);
-                _lblEngineInfo.ForeColor = ColorSuccess;
+                if (isVerifiedVersion)
+                {
+                    infoText = string.Format("引擎信息：Unity {0}（已验证）| 特征码已就绪 (RVA: 0x{1:X})", ver, rva);
+                    infoColor = ColorSuccess;
+                }
+                else
+                {
+                    infoText = string.Format("引擎信息：Unity {0}（未登记版本）| 特征码已就绪 (RVA: 0x{1:X})", ver, rva);
+                    infoColor = ColorWarning;
+                }
             }
             else
             {
-                _lblEngineInfo.Text = "引擎信息：" + err;
-                _lblEngineInfo.ForeColor = ColorError;
+                infoText = "引擎信息：" + err;
+                infoColor = ColorError;
             }
         }
 
@@ -428,11 +651,23 @@ namespace PetitPlanetFpsUnlocker
                 dlg.Title = "选择《星布谷地》主程序 PetitPlanet.exe";
                 dlg.Filter = "游戏主程序 (PetitPlanet.exe)|PetitPlanet.exe|可执行文件 (*.exe)|*.exe";
 
-                if (!string.IsNullOrEmpty(_txtGamePath.Text))
+                string currentPath = _txtGamePath.Text.Trim();
+                if (!string.IsNullOrEmpty(currentPath) && AppConfig.IsSafePathString(currentPath))
                 {
-                    string dir = Path.GetDirectoryName(_txtGamePath.Text);
-                    if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
-                        dlg.InitialDirectory = dir;
+                    try
+                    {
+                        string dir = Path.GetDirectoryName(currentPath);
+                        if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+                            dlg.InitialDirectory = dir;
+                    }
+                    catch (ArgumentException)
+                    {
+                        // Ignore invalid initial directory
+                    }
+                    catch (PathTooLongException)
+                    {
+                        // Ignore invalid initial directory
+                    }
                 }
 
                 if (dlg.ShowDialog(this) == DialogResult.OK)
@@ -449,89 +684,231 @@ namespace PetitPlanetFpsUnlocker
             PromptSelectGameExe();
         }
 
+        private void CommitPendingFpsInput()
+        {
+            // Force NumericUpDown to commit any manually typed digits before saving or launching
+            int typedFps;
+            int target;
+            if (int.TryParse(_numFps.Text.Trim(), out typedFps))
+                target = AppConfig.ClampFps(typedFps);
+            else
+                target = AppConfig.ClampFps((int)_numFps.Value);
+
+            if (target != _config.TargetFps || (int)_numFps.Value != target || _trackFps.Value != target)
+                SetTargetFps(target, save: true);
+        }
+
+        private void SetLaunchControlsState(bool canLaunch, string buttonText)
+        {
+            _btnLaunch.Enabled = canLaunch;
+            _btnLaunch.Text = buttonText;
+            _btnLaunch.BackColor = canLaunch ? ColorPrimary : ColorRunning;
+
+            if (_trayLaunchItem != null)
+                _trayLaunchItem.Enabled = canLaunch;
+        }
+
+        private void ApplyEngineState(EngineState state)
+        {
+            switch (state)
+            {
+                case EngineState.Launching:
+                case EngineState.Initializing:
+                case EngineState.Monitoring:
+                    if (_pollExitTimer != null && _pollExitTimer.Enabled)
+                        _pollExitTimer.Stop();
+                    SetLaunchControlsState(
+                        canLaunch: false,
+                        buttonText: "游戏运行中（可随时调整上方帧率）");
+                    break;
+
+                case EngineState.MonitoringError:
+                    SetLaunchControlsState(
+                        canLaunch: false,
+                        buttonText: "游戏仍在运行（监控已停止）");
+                    if (_pollExitTimer != null && !_pollExitTimer.Enabled)
+                        _pollExitTimer.Start();
+                    break;
+
+                case EngineState.Idle:
+                case EngineState.UserStopped:
+                case EngineState.GameExited:
+                    if (_pollExitTimer != null && _pollExitTimer.Enabled)
+                        _pollExitTimer.Stop();
+                    SetLaunchControlsState(
+                        canLaunch: true,
+                        buttonText: "启动《星布谷地》并解锁帧率");
+                    break;
+
+                case EngineState.Disposing:
+                case EngineState.Disposed:
+                    if (_pollExitTimer != null && _pollExitTimer.Enabled)
+                        _pollExitTimer.Stop();
+                    break;
+            }
+        }
+
+        private void OnPollExitTimerTick(object sender, EventArgs e)
+        {
+            if (_engine.CheckTrackedProcessExited())
+            {
+                if (_pollExitTimer != null)
+                    _pollExitTimer.Stop();
+            }
+        }
+
         private void OnLaunchClick(object sender, EventArgs e)
         {
-            if (_engine.IsRunning)
+            EngineState currentState = _engine.State;
+            if (_isLaunching || _engine.IsRunning ||
+                currentState == EngineState.Launching ||
+                currentState == EngineState.Initializing ||
+                currentState == EngineState.Monitoring)
             {
                 RestoreFromTray();
                 MessageBox.Show(this, "游戏已经在运行中，直接拖动滑块或点击预设按钮即可实时修改目标帧率。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
-            string path = _txtGamePath.Text.Trim();
-            if (string.IsNullOrEmpty(path) || !File.Exists(path))
+            if (currentState == EngineState.MonitoringError && !_engine.CheckTrackedProcessExited())
             {
                 RestoreFromTray();
-                if (!PromptSelectGameExe())
-                    return;
-            }
-
-            _config.GamePath = _txtGamePath.Text.Trim();
-            _config.LaunchArgs = _txtLaunchArgs.Text.Trim();
-            _config.Save();
-
-            string err;
-            if (!_engine.StartGameAndUnlock(_config.GamePath, _config.LaunchArgs, out err))
-            {
-                UpdateStatus("错误：" + err, true);
-                MessageBox.Show(this, err, "启动失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                ApplyEngineState(EngineState.MonitoringError);
+                MessageBox.Show(this, "上次启动的游戏进程仍在运行（监控已停止），请先关闭游戏后再重新启动。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
-            _btnLaunch.Enabled = false;
-            _btnLaunch.Text = "游戏运行中（可随时调整上方帧率）";
-            _btnLaunch.BackColor = ColorRunning;
+            _isLaunching = true;
+            try
+            {
+                CommitPendingFpsInput();
 
-            if (_config.MinimizeOnLaunch)
-                HideToTray(showBalloon: true);
+                string path = _txtGamePath.Text.Trim();
+                if (string.IsNullOrEmpty(path) || !AppConfig.IsSafePathString(path) || !File.Exists(path))
+                {
+                    RestoreFromTray();
+                    if (!PromptSelectGameExe())
+                        return;
+                }
+
+                string selectedPath = _txtGamePath.Text.Trim();
+                if (AppConfig.IsSafePathString(selectedPath))
+                    _config.GamePath = selectedPath;
+                _config.LaunchArgs = _txtLaunchArgs.Text.Trim();
+                _configDirty = true;
+                FlushPendingConfigSave();
+
+                bool requiresConfirmation;
+                string err;
+                bool ok = _engine.StartGameAndUnlock(_config.GamePath, _config.LaunchArgs, false, out requiresConfirmation, out err);
+
+                if (!ok && requiresConfirmation)
+                {
+                    RestoreFromTray();
+                    string prompt = string.Format(
+                        "{0}\n\n" +
+                        "说明：仅当您确认 PetitPlanet.exe 与 UnityPlayer.dll 均为可信原版文件时选择“是”继续（此确认仅对本次启动有效，不会写入配置文件，且不会跳过 PE、特征码、初始值及内存边界校验）。",
+                        err);
+
+                    DialogResult confirm = MessageBox.Show(
+                        this,
+                        prompt,
+                        "数字签名状态确认",
+                        MessageBoxButtons.YesNo,
+                        MessageBoxIcon.Warning,
+                        MessageBoxDefaultButton.Button2);
+
+                    if (confirm != DialogResult.Yes)
+                    {
+                        UpdateStatus("已取消启动未确认数字签名状态的程序。", isError: false, isWarning: true);
+                        return;
+                    }
+
+                    ok = _engine.StartGameAndUnlock(_config.GamePath, _config.LaunchArgs, true, out requiresConfirmation, out err);
+                }
+
+                if (!ok)
+                {
+                    UpdateStatus("错误：" + err, isError: true, isWarning: false);
+                    MessageBox.Show(this, err, "启动失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return;
+                }
+
+                ApplyEngineState(_engine.State);
+
+                if (_config.MinimizeOnLaunch)
+                    HideToTray(showBalloon: true);
+            }
+            finally
+            {
+                _isLaunching = false;
+            }
+        }
+
+        private void InvokeOnUiThread(Action action)
+        {
+            if (action == null || IsDisposed || Disposing || !IsHandleCreated)
+                return;
+
+            try
+            {
+                BeginInvoke((Action)(delegate
+                {
+                    if (IsDisposed || Disposing)
+                        return;
+
+                    action();
+                }));
+            }
+            catch (ObjectDisposedException)
+            {
+                // Form closed while background callback was in flight
+            }
+            catch (InvalidOperationException)
+            {
+                // Window handle destroyed while background callback was in flight
+            }
         }
 
         private void OnEngineStatusChanged(string message, bool isError)
         {
-            if (IsDisposed)
-                return;
+            InvokeOnUiThread(delegate { UpdateStatus(message, isError, isWarning: false); });
+        }
 
-            if (InvokeRequired)
+        private void OnEngineStateChanged(EngineState state)
+        {
+            InvokeOnUiThread(delegate
             {
-                try { BeginInvoke(new Action(() => UpdateStatus(message, isError))); }
-                catch { }
-            }
-            else
-            {
-                UpdateStatus(message, isError);
-            }
+                // Apply latest engine state to prevent stale queued UI callbacks from overwriting a newer session
+                ApplyEngineState(_engine.State);
+            });
         }
 
         private void OnEngineGameExited()
         {
-            if (IsDisposed)
-                return;
-
-            Action resetUi = () =>
+            InvokeOnUiThread(delegate
             {
-                _btnLaunch.Enabled = true;
-                _btnLaunch.Text = "启动《星布谷地》并解锁帧率";
-                _btnLaunch.BackColor = ColorPrimary;
-            };
-
-            if (InvokeRequired)
-            {
-                try { BeginInvoke(resetUi); }
-                catch { }
-            }
-            else
-            {
-                resetUi();
-            }
+                if (_engine.State == EngineState.GameExited)
+                    ApplyEngineState(EngineState.GameExited);
+            });
         }
 
-        private void UpdateStatus(string message, bool isError)
+        private void UpdateStatus(string message, bool isError, bool isWarning)
         {
-            _lblStatus.Text = "状态：" + message;
-            _lblStatus.ForeColor = isError ? ColorError : ColorSuccess;
+            string statusText = "状态：" + message;
+            _lblStatus.Text = statusText;
+            if (isError)
+                _lblStatus.ForeColor = ColorError;
+            else if (isWarning)
+                _lblStatus.ForeColor = ColorWarning;
+            else
+                _lblStatus.ForeColor = ColorSuccess;
+
+            if (_toolTip != null)
+                _toolTip.SetToolTip(_lblStatus, statusText);
 
             if (_trayStatusItem != null)
-                _trayStatusItem.Text = "状态：" + message;
+                _trayStatusItem.Text = statusText;
 
             if (_trayIcon != null)
             {
@@ -578,22 +955,82 @@ namespace PetitPlanetFpsUnlocker
                 return;
             }
 
-            _config.Save();
-            _engine.Dispose();
+            if (!_loadingUi && _txtLaunchArgs != null)
+            {
+                string currentArgs = _txtLaunchArgs.Text.Trim();
+                if (!string.Equals(_config.LaunchArgs, currentArgs, StringComparison.Ordinal))
+                {
+                    _config.LaunchArgs = currentArgs;
+                    _configDirty = true;
+                }
+            }
+
+            CommitPendingFpsInput();
+            FlushPendingConfigSave();
 
             if (_trayIcon != null)
-            {
                 _trayIcon.Visible = false;
-                _trayIcon.Dispose();
-            }
-
-            if (_customAppIcon != null)
-            {
-                _customAppIcon.Dispose();
-                _customAppIcon = null;
-            }
 
             base.OnFormClosing(e);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                if (_engine != null)
+                {
+                    _engine.StatusChanged -= OnEngineStatusChanged;
+                    _engine.StateChanged -= OnEngineStateChanged;
+                    _engine.GameExited -= OnEngineGameExited;
+                    _engine.Dispose();
+                }
+
+                if (_fpsSaveTimer != null)
+                {
+                    _fpsSaveTimer.Stop();
+                    _fpsSaveTimer.Dispose();
+                    _fpsSaveTimer = null;
+                }
+
+                if (_pollExitTimer != null)
+                {
+                    _pollExitTimer.Stop();
+                    _pollExitTimer.Dispose();
+                    _pollExitTimer = null;
+                }
+
+                if (_toolTip != null)
+                {
+                    _toolTip.Dispose();
+                    _toolTip = null;
+                }
+
+                if (_trayIcon != null)
+                {
+                    _trayIcon.Visible = false;
+                    _trayIcon.Dispose();
+                    _trayIcon = null;
+                }
+
+                if (_trayMenu != null)
+                {
+                    _trayMenu.Dispose();
+                    _trayMenu = null;
+                }
+
+                if (_customAppIcon != null)
+                {
+                    _customAppIcon.Dispose();
+                    _customAppIcon = null;
+                }
+
+                for (int i = 0; i < _ownedFonts.Count; i++)
+                    _ownedFonts[i].Dispose();
+                _ownedFonts.Clear();
+            }
+
+            base.Dispose(disposing);
         }
     }
 }

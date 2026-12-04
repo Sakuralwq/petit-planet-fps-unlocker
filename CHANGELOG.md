@@ -2,6 +2,28 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范，版本号遵循 [语义化版本 (Semantic Versioning)](https://semver.org/lang/zh-CN/)。
 
+## [1.0.1] - 2026-12-05
+
+### 新增与安全强化 (Added & Security Hardening)
+- **受控管理员启动与先验签后解析的双文件 Authenticode 校验（A1 / P0-1 / P0-2）**：保持 UAC `requireAdministrator` 清单以匹配游戏权限；启动前先对 `PetitPlanet.exe` 与同目录 `UnityPlayer.dll` **各自独立**执行 Windows Authenticode 校验（互不背书），仅在两文件均通过身份策略后才解析 PE32+ x64 结构与辅助 `FileVersionInfo`（绝不以版本资源作为信任依据）。国服官方包两者签名发布者均为 `miHoYo Co.,Ltd.`，`UnityPlayer.dll` 另兼容合法 Unity 原厂签名（`Unity Technologies ApS` / `Unity Technologies`）。每次调用 `WinVerifyTrust` 前执行 `kernel32!SetLastError(0)` 清零线程残留错误码，独立保存并按 4 级优先级分类 `HRESULT` 与 `LastError`（防止残留错误码导致无签名误判或污染成功结果）；修正 `WTD_CACHE_ONLY_URL_RETRIEVAL` 为官方值 `0x00001000` 并开启本地缓存整链吊销检查（`WTD_REVOKE_WHOLECHAIN` + `WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT | WTD_CACHE_ONLY_URL_RETRIEVAL`，启动路径不联网拉取吊销列表；注：当本地缓存无可用吊销记录时 Windows `WinVerifyTrust` 仍可能直接返回成功，不必然产生 `RevocationUnknown`）。建立 9 类 `AuthenticodeTrustStatus` 枚举：摘要错误/篡改、已确认吊销、证书过期、信任链失败及未知 HRESULT 硬拒绝不可绕过；无签名、其他有效发布者与独立状态 `RevocationUnknown` 不自动信任，仅提供当次内存确认（绝不绕过 PE/RVA/内存边界校验）。
+- **防重复启动、进程退出精确判定与身份防降级（C1/C2/C3 / P0-3 / P1-1）**：进程枚举失败时明确中止启动（不再静默放行）；引入 `ProcessCheckStatus` 严格区分 `WAIT_OBJECT_0`（已退出）、`WAIT_TIMEOUT`（运行中）与 `WAIT_FAILED`（检查失败，停写且绝不误触发 `GameExited`）；`GetProcessTimes` 获取 `StartTimeUtc` 失败时立即拒绝任何内存读写并优先保留原始进程句柄追踪退出，禁止退化为仅凭 PID 判定；`CreateProcessW` 后会话构造完整包入 `try/catch` 回滚；旧会话锁外派发退出事件前二次核对会话序号。
+- **便携优先与配置备份脱敏保护（B1 / P1-6）**：继续优先使用同目录 `<ExeDir>\config.ini`（同卷 `File.Replace` 替换，跨卷采用非原子先备份后复制回退，恢复失败时严格保留 `.bak` 并回报脱敏路径；`AppConfig` 面向用户的错误与备份路径提示复用 `DiagLogger.RedactSensitivePaths` 统一脱敏 `%USERPROFILE%`、`Users` 目录及非用户本地盘符目录，且不影响实际文件 I/O 路径），只读目录自动安全回退并单向非覆盖迁移至 `%LOCALAPPDATA%\PetitPlanetFpsUnlocker\config.ini`。
+- **本地诊断日志与版本元数据（R7）**：新增线程安全的本地诊断日志（`%LOCALAPPDATA%\PetitPlanetFpsUnlocker\diagnostics.log`，256 KB 滚动轮转，脱敏 `%USERPROFILE%`、`Users` 目录及本地盘符目录路径，不记录 `LaunchArgs` 且无网络功能）；新增 `AssemblyInfo` 版本元数据（`1.0.1.0`）及长状态文本 `AutoEllipsis` + `ToolTip` 悬浮提示；删除仓库根目录旧版 `PetitPlanetFpsUnlocker.exe`。
+
+### 修复 (Fixed)
+- **P0 修复**：修复 `FpsUnlockerEngine.ResolveFpsRva` 中 `.data` 区段、文件偏移与初始值 `-1` 校验在未命中条件时被跳过并错误返回 `true` 的严重缺陷；补齐 PE32+（`Machine == 0x8664`、`Magic == 0x020B`）、节数上限（`<= 96`）、重复 `.text`/`.data` 节拒绝、`.data` 虚拟边界校验及零溢出边界计算，并增加 `2022.3.43f1` 已验证 Unity 版本标识与提示。
+- **P0 修复**：为特征码扫描补齐唯一性校验（`FindUniquePattern`），存在多处匹配时拒绝自动选择首个匹配项。
+- **P0 修复**：运行时每个监控周期重新校验已加载 `UnityPlayer.dll` 的模块基址与大小，并在首次加载时将其 `SizeOfImage` 与磁盘 PE `OptionalHeader.SizeOfImage` 交叉核验（不一致即停止写入）；遇到 `ERROR_INVALID_HANDLE` 或 `WAIT_FAILED` 停止读写且不误报游戏退出；分离读/写/异常值错误计数，避免错误写入或误报成功。
+- **P1 修复**：重构进程监控会话生命周期，引入会话 ID 隔离、`Join(3000)` 超时保护与工作线程 `finally` 独占资源释放，避免旧会话回调污染或提前释放句柄导致竞争与崩溃。
+- **P1 修复**：`MainForm` 界面预览改为异步扫描 `UnityPlayer.dll` 并通过独立锁缓存（`DllScanCache`）避免重复扫描 33 MB 模块或阻塞引擎状态锁（启动时执行启动前复核）；FPS 滑块与数字输入改为 `400 ms` 防抖保存并在失焦/启动/关闭时立即落盘，统一 `Dispose(bool)` 释放顺序与 `BeginInvoke` 退出安全检查。
+- **P1 修复**：修正 `CreateProcessW` 命令行参数为可变 `StringBuilder`，按 Windows `CommandLineToArgvW` 规则严格转义空格、引号与尾随反斜杠，并直接拒绝含 `\r`、`\n`、`\0` 或未闭合引号的启动参数。
+- **P1 修复**：`AppConfig.Save` 改为同卷校验 + `File.Replace` 原子替换写入（仅在跨卷或平台不支持时先备份再安全回退），写入失败时完整保留原有 `config.ini` 并清理临时文件；读取损坏配置时保留其余有效项并给出恢复提示。
+
+### 安全与工程改进 (Security & Engineering)
+- 强化 `.github/workflows/build.yml`：全部第三方 Action 固定为完整 commit SHA 与版本注释，配置工作流 `concurrency` 防并发竞态，默认 `contents: read`（仅 `release` Job 授予 `contents: write`），构建产物校验非空后自动生成并上传 `PetitPlanetFpsUnlocker.exe.sha256` 校验文件，发布前校验哈希一致性并防止覆盖已有 Release。
+- 扩充零依赖离线自动化测试套件（`tests/SelfTests.cs` 与 `scripts/test.ps1`）至 **56 项离线自检**（含 4 项真实 Windows API 离线测试与 52 项单元/Mock 测试，覆盖 PE32/非 AMD64/重复节/边界 fuzzing、`WinVerifyTrust` 调用前 `SetLastError(0)` 清零与 4 级分类优先级、先验签后 PE/FVI 调用顺序、会话隔离与 `Join` 超时句柄保护、`WAIT_FAILED` 与 `GetProcessTimes` 身份防降级、`AppConfig` 原子替换/备份恢复与面向用户路径脱敏、只读迁移及命令行注入防护等场景；不包含真实游戏运行期内存写入实测）。
+- 新增 `.gitattributes` 统一源码与脚本换行规范，并更新中英文 README、Release 说明中的 `v1.0.1` 能力说明与 SHA256 校验指南。
+
 ## [1.0.0] - 2026-12-04
 
 ### 新增 (Added)

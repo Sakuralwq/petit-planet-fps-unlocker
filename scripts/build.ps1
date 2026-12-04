@@ -14,14 +14,17 @@ $srcDir = Join-Path $repoRoot 'src'
 $distDir = Join-Path $repoRoot 'dist'
 
 if ([string]::IsNullOrWhiteSpace($OutputPath)) {
-    if (-not (Test-Path $distDir)) {
-        New-Item -ItemType Directory -Path $distDir | Out-Null
-    }
     $OutputPath = Join-Path $distDir 'PetitPlanetFpsUnlocker.exe'
+}
+
+$outputDir = Split-Path -Parent $OutputPath
+if (-not [string]::IsNullOrWhiteSpace($outputDir) -and -not (Test-Path $outputDir)) {
+    New-Item -ItemType Directory -Path $outputDir -Force | Out-Null
 }
 
 & $csc `
     /nologo `
+    /warn:4 `
     /target:winexe `
     /platform:x64 `
     /optimize+ `
@@ -31,6 +34,8 @@ if ([string]::IsNullOrWhiteSpace($OutputPath)) {
     /reference:System.dll `
     /reference:System.Drawing.dll `
     /reference:System.Windows.Forms.dll `
+    (Join-Path $srcDir 'AssemblyInfo.cs') `
+    (Join-Path $srcDir 'DiagLogger.cs') `
     (Join-Path $srcDir 'Program.cs') `
     (Join-Path $srcDir 'AppConfig.cs') `
     (Join-Path $srcDir 'NativeMethods.cs') `

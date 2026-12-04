@@ -11,6 +11,10 @@ namespace PetitPlanetFpsUnlocker
         [STAThread]
         private static void Main()
         {
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            Application.ThreadException += OnThreadException;
+            AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
+
             bool createdNew;
             using (var mutex = new Mutex(true, SingleInstanceMutexName, out createdNew))
             {
@@ -24,10 +28,35 @@ namespace PetitPlanetFpsUnlocker
                     return;
                 }
 
+                DiagLogger.LogInfo("App", "Application started.");
+
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 Application.Run(new MainForm());
             }
+        }
+
+        private static void OnThreadException(object sender, ThreadExceptionEventArgs e)
+        {
+            DiagLogger.LogException("App", "UI ThreadException", e.Exception);
+            string msg = e.Exception != null ? e.Exception.Message : "未知错误";
+            MessageBox.Show(
+                "程序发生未预期异常：" + msg,
+                "错误",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+        }
+
+        private static void OnUnhandledException(object sender, UnhandledExceptionEventArgs e)
+        {
+            var ex = e.ExceptionObject as Exception;
+            DiagLogger.LogException("App", "AppDomain UnhandledException", ex);
+            string msg = ex != null ? ex.Message : "未知错误";
+            MessageBox.Show(
+                "程序遇到严重错误即将退出：" + msg,
+                "错误",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
         }
     }
 }

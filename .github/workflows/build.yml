@@ -8,32 +8,145 @@ on:
     branches: ["main", "master"]
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build:
     runs-on: windows-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Compile PetitPlanetFpsUnlocker.exe
         shell: pwsh
         run: |
           ./scripts/build.ps1
-          Get-Item ./dist/PetitPlanetFpsUnlocker.exe | Format-List Name, Length, LastWriteTime
+          $exePath = "./dist/PetitPlanetFpsUnlocker.exe"
+          if (-not (Test-Path $exePath)) {
+            throw "Build artifact is missing: $exePath"
+          }
+          $exe = Get-Item $exePath
+          if ($exe.Length -le 0) {
+            throw "Build artifact is empty: $exePath"
+          }
+          $exe | Format-List Name, Length, LastWriteTime
 
-      - name: Upload build artifact
-        uses: actions/upload-artifact@v4
+      - name: Run automated tests
+        shell: pwsh
+        run: ./scripts/test.ps1
+
+      - name: Generate SHA256 checksum
+        shell: pwsh
+        run: |
+          $exePath = "./dist/PetitPlanetFpsUnlocker.exe"
+          if (-not (Test-Path $exePath)) {
+            throw "Build artifact is missing: $exePath"
+          }
+          $exe = Get-Item $exePath
+          if ($exe.Length -le 0) {
+            throw "Build artifact is empty: $exePath"
+          }
+          $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -notmatch '^[0-9a-f]{64}$') {
+            throw "Invalid SHA256 hash computed: $hash"
+          }
+          $shaPath = Join-Path $exe.DirectoryName "PetitPlanetFpsUnlocker.exe.sha256"
+          $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+          [System.IO.File]::WriteAllText($shaPath, "$hash  PetitPlanetFpsUnlocker.exe`n", $utf8NoBom)
+          if (-not (Test-Path $shaPath) -or (Get-Item $shaPath).Length -le 0) {
+            throw "Checksum file missing or empty: $shaPath"
+          }
+          Write-Host "SHA256: $hash"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: PetitPlanetFpsUnlocker-win-x64
-          path: dist/PetitPlanetFpsUnlocker.exe
+          path: |
+            dist/PetitPlanetFpsUnlocker.exe
+            dist/PetitPlanetFpsUnlocker.exe.sha256
+          if-no-files-found: error
 
-      - name: Publish GitHub Release on tag push
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+  release:
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: PetitPlanetFpsUnlocker-win-x64
+          path: dist
+
+      - name: Verify release assets, checksum, and guard against overwriting existing release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          $exePath = "dist/PetitPlanetFpsUnlocker.exe"
+          $shaPath = "dist/PetitPlanetFpsUnlocker.exe.sha256"
+          if (-not (Test-Path $exePath) -or (Get-Item $exePath).Length -le 0) {
+            throw "Release asset missing or empty: $exePath"
+          }
+          if (-not (Test-Path $shaPath) -or (Get-Item $shaPath).Length -le 0) {
+            throw "Release checksum asset missing or empty: $shaPath"
+          }
+
+          $shaLine = (Get-Content -Path $shaPath -Raw -Encoding UTF8).Trim()
+          if ($shaLine -notmatch '^([0-9a-f]{64})  PetitPlanetFpsUnlocker\.exe$') {
+            throw "Invalid .sha256 format: $shaLine"
+          }
+          $expectedHash = $Matches[1]
+          $actualHash = (Get-FileHash -Path $exePath -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualHash -ne $expectedHash) {
+            throw "SHA256 mismatch between executable and checksum file: expected '$expectedHash', actual '$actualHash'"
+          }
+
+          $uri = "https://api.github.com/repos/$env:REPO/releases/tags/$env:TAG_NAME"
+          $headers = @{
+            Authorization = "Bearer $env:GH_TOKEN"
+            Accept        = "application/vnd.github+json"
+            "User-Agent"  = "PetitPlanetFpsUnlocker-Release-Guard"
+          }
+
+          $exists = $false
+          try {
+            Invoke-RestMethod -Uri $uri -Headers $headers -Method Get | Out-Null
+            $exists = $true
+          }
+          catch {
+            $statusCode = $null
+            if ($_.Exception.Response) {
+              $statusCode = [int]$_.Exception.Response.StatusCode
+            }
+            if ($statusCode -ne 404) {
+              throw "Failed to check existing release for tag '$env:TAG_NAME': $($_.Exception.Message)"
+            }
+          }
+
+          if ($exists) {
+            throw "Release '$env:TAG_NAME' already exists. Aborting to prevent accidental overwrite."
+          }
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           name: PetitPlanet FPS Unlocker ${{ github.ref_name }}
           body_path: .github/RELEASE_BODY.md
-          files: dist/PetitPlanetFpsUnlocker.exe
+          files: |
+            dist/PetitPlanetFpsUnlocker.exe
+            dist/PetitPlanetFpsUnlocker.exe.sha256
           generate_release_notes: true
