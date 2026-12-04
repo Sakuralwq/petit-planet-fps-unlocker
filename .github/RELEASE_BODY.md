@@ -1,33 +1,67 @@
-## PetitPlanet FPS Unlocker v1.0.1 / 星布谷地帧率解锁工具 v1.0.1
+PetitPlanet FPS Unlocker v1.0.1 / 星布谷地帧率解锁工具 v1.0.1
 
-A lightweight, zero-dependency Windows x64 utility for unlocking the frame rate cap in **Petit Planet (星布谷地)** on PC.
-一款轻量、零依赖的《星布谷地》（Petit Planet）PC 端帧率解锁工具，开箱即用。
+A lightweight, zero-dependency Windows x64 utility for unlocking the frame rate cap in Petit Planet (星布谷地).
 
-### Highlights / 主要功能
+为什么要升级到 v1.0.1
 
-- **Custom Target FPS (`30–360 FPS`) / 自定义目标帧率**：自由滑动或输入目标帧率，内置 `60 / 90 / 120 / 144 / 165 / 240` 一键预设，**游戏运行中也可实时修改**。
-- **Authenticode-First Dual Binary Verification / 启动前先验签后解析的双文件校验**：启动前先对规范化本地路径的 `PetitPlanet.exe` 与同目录 `UnityPlayer.dll` **各自独立**执行 Windows Authenticode 校验（互不背书；国服官方包两者均为 `miHoYo Co.,Ltd.`，`UnityPlayer.dll` 另兼容合法 Unity 原厂签名），两文件均通过身份策略后才解析 PE32+ x64 结构与辅助 `FileVersionInfo`。吊销校验采用本地缓存模式（`WTD_CACHE_ONLY_URL_RETRIEVAL = 0x00001000`，启动路径不联网；注：本地缓存无可用吊销记录时 Windows `WinVerifyTrust` 仍可能直接返回成功，不必然产生 `RevocationUnknown`）；摘要异常、篡改、已确认吊销、过期或信任链失败一律硬拒绝不可绕过；无签名、其他有效发布者与独立状态 `RevocationUnknown` 不自动信任，仅弹出明确警告供单次确认（绝不绕过 PE/RVA/内存边界校验）。同时在检测到游戏已运行或进程枚举失败时阻止重复启动。
-- **Strict PE, Runtime Bounds & Offline Self-Tests / 严格特征码、运行时边界与离线自检**：动态校验 `UnityPlayer.dll` PE32+ x64 结构、唯一特征码、`.data` 区段与 `-1` 初始值（离线回归实测 Unity `2022.3.43f1`），运行时交叉核验模块 `SizeOfImage` 与磁盘 PE 一致性、严格区分 `WAIT_OBJECT_0`/`WAIT_TIMEOUT`/`WAIT_FAILED` 并要求 `GetProcessTimes` 进程身份验证通过；配套 **56 项零依赖离线自动化测试**（含 4 项真实 Windows API 离线测试与 52 项单元/Mock 测试）。
-- **Portable-First Config & Redacted Local Diagnostics / 便携优先配置与脱敏诊断**：默认使用同目录 `config.ini`（同卷 `File.Replace` 替换，跨卷采用先备份后复制的非原子回退并在恢复失败时保留 `.bak` 且以脱敏路径提示用户）；目录只读时自动安全回退至 `%LOCALAPPDATA%\PetitPlanetFpsUnlocker\config.ini`。所有用户错误提示与 `%LOCALAPPDATA%\PetitPlanetFpsUnlocker\diagnostics.log` 均对个人用户目录与本地盘符目录脱敏。
-- **System Tray Support / 系统托盘常驻**：支持启动后自动最小化到托盘、关闭窗口隐藏到托盘，右键托盘可快捷切换帧率。
-- **Zero Dependencies / 零额外依赖**：轻量单文件原生 x64 程序，基于 Windows 自带 .NET Framework 4.8 运行，内嵌版本元数据（`1.0.1`）。
+v1.0.0 在特征码定位与校验方面存在缺陷，部分校验失败的情况可能被错误地当作成功处理，存在定位错误和异常写入风险。建议所有用户升级至本版本。
 
-### Quick Start / 快速上手
+本次更新重点加强了特征码校验、游戏文件签名验证、进程安全管理及配置文件保护。
 
-1. Download **`PetitPlanetFpsUnlocker.exe`** and **`PetitPlanetFpsUnlocker.exe.sha256`** from **Assets** below. / 在下方 **Assets** 下载 `PetitPlanetFpsUnlocker.exe` 与 `PetitPlanetFpsUnlocker.exe.sha256`。
-2. Verify the SHA256 checksum before running (recommended). / 建议在运行前先校验 SHA256 哈希值（见下方校验方法）。
-3. Run as Administrator and select your `PetitPlanet.exe` on first launch. / 双击运行（同意 UAC 管理员提权）并首次选择游戏目录下的 `PetitPlanet.exe`。
-4. Set your target FPS and launch the game directly from this tool. / 设定目标帧率并通过本工具直接启动游戏。
-5. Turn **OFF VSync** in the game's **Settings → Graphics**. / 进入游戏后在 **设置 → 图像** 中**关闭垂直同步**。
+功能保持不变：仍支持 30–360 FPS 自由调节，内置 60 / 90 / 120 / 144 / 165 / 240 一键预设，游戏运行中可实时修改帧率，并可通过本工具启动游戏。启动后可最小化到托盘，关闭窗口可隐藏到托盘，右键托盘可快捷切换帧率。
 
-### SHA256 Verification / SHA256 完整性校验
+新增与安全性
 
-Run the following PowerShell command in the folder containing both downloaded files:
-在存放两个下载文件的目录中执行以下 PowerShell 命令，确认输出与 `PetitPlanetFpsUnlocker.exe.sha256` 中的 64 位十六进制哈希一致：
+- 双文件数字签名验证：启动前分别验证 PetitPlanet.exe 和同目录下的 UnityPlayer.dll Windows Authenticode 数字签名，二者独立验证、互不背书，通过验证策略后才继续解析游戏文件。国服官方包两者均为 miHoYo Co.,Ltd. 签名，同时兼容合法的 Unity 原厂 DLL 签名。
+- 明确签名验证策略：无签名、其他发布者或吊销状态无法确认时，仅需进行当次启动确认；文件摘要无效、文件被篡改、证书已吊销、过期或信任链验证失败时直接拒绝启动，不能通过用户确认绕过。
+- 新增本地诊断日志：记录必要的本地运行诊断信息，保存位置为 %LOCALAPPDATA%\PetitPlanetFpsUnlocker\diagnostics.log。日志中的个人路径会自动脱敏，不记录启动参数，不具备网络通信功能。
+
+修复
+
+- 修复 v1.0.0 中 .data 区段、文件偏移及初始值 -1 的特征码校验存在未命中却仍可能被当作成功的问题。
+- 修复特征码出现多处匹配时自动采用第一处的问题，避免错误定位。
+- 增加运行时模块大小与磁盘 UnityPlayer.dll PE 信息的一致性检查，不一致时停止后续内存写入。
+- 修复进程状态判断不严谨的问题，严格区分进程已退出、仍在运行和检测失败，避免将检测失败误认为游戏已退出。
+- 修正启动命令行参数转义，并拒绝包含换行符或未闭合引号的参数。
+- 修复配置写入失败时可能误删最后一份有效备份的问题，尽可能保留原文件及备份。
+
+改进
+
+- 优化启动验证顺序：先完成 EXE 与 DLL 的独立签名验证，再进行 PE 结构和版本信息解析。
+- 加强进程身份识别：同时使用进程句柄和启动时间验证进程身份，避免在验证失败时退化为仅凭 PID 判断。
+- 优化进程管理：重复启动和进程枚举失败时明确阻止启动，减少错误状态下的操作风险。
+- 优化界面响应：将界面中的 UnityPlayer.dll 扫描改为异步执行，减少扫描期间的界面卡顿。
+- 改进配置文件异常处理：优化保存失败后的恢复流程，并对用户可见的错误信息及备份路径进行脱敏。
+- 加强 GitHub Actions 发布流程：采用最小权限配置，Tag 发布时生成 .sha256 校验文件，并避免覆盖已有 Release。
+- 扩充自动化测试：离线自检增至 56 项，其中包含 4 项真实 Windows API 测试。
+
+说明
+
+关于证书吊销检查：
+
+本工具使用 Windows 本地缓存进行吊销状态检查，游戏启动时不会联网拉取 CRL 等吊销列表。
+
+当本地缓存中没有可用的吊销记录时，Windows 的 WinVerifyTrust 仍可能直接返回验证成功，不一定会触发「吊销状态未知」确认。因此，「验证成功」不代表启动时已联网完成最新吊销状态查询。
+
+关于游戏启动：
+
+请继续通过本工具启动游戏，并在游戏的「设置 → 图像」中关闭垂直同步，以正常使用帧率解锁功能。
+
+使用与校验
+
+1. 在本 Release 的 Assets 中下载 PetitPlanetFpsUnlocker.exe 和 PetitPlanetFpsUnlocker.exe.sha256。
+2. 建议先校验 SHA256，再运行。在存放这两个文件的目录中执行：
 
 ```powershell
 (Get-FileHash .\PetitPlanetFpsUnlocker.exe -Algorithm SHA256).Hash.ToLowerInvariant()
 Get-Content .\PetitPlanetFpsUnlocker.exe.sha256
 ```
 
-> **Note / 注意**：This tool only modifies Unity's local `Application.targetFrameRate` value in memory without altering game files on disk. Use at your own discretion.
+确认两处哈希一致后再使用。
+
+3. 同意 UAC 管理员提权后运行本工具，首次选择游戏目录下的 PetitPlanet.exe，设定目标帧率，并通过本工具启动游戏。
+4. 进入游戏后，在「设置 → 图像」中关闭垂直同步。
+
+本工具只在内存中修改 Unity 的 Application.targetFrameRate，不改动磁盘上的游戏文件。请自行判断后使用。
+
+感谢使用 PetitPlanet FPS Unlocker！
