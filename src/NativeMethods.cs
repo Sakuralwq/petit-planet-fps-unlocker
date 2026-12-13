@@ -1,6 +1,7 @@
 using System;
 using System.Runtime.InteropServices;
 using System.Text;
+using Microsoft.Win32.SafeHandles;
 
 namespace PetitPlanetFpsUnlocker
 {
@@ -9,6 +10,19 @@ namespace PetitPlanetFpsUnlocker
     /// </summary>
     internal static class NativeMethods
     {
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct MemoryRegion
+        {
+            internal IntPtr BaseAddress, AllocationBase;
+            internal uint AllocationProtect;
+            internal UIntPtr RegionSize;
+            internal uint State, Protect, Type;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        internal static extern UIntPtr VirtualQueryEx(IntPtr process, IntPtr address,
+            out MemoryRegion region, UIntPtr length);
+
         public const uint WAIT_OBJECT_0 = 0x00000000;
         public const uint WAIT_TIMEOUT = 0x00000102;
         public const uint WAIT_FAILED = 0xFFFFFFFF;
@@ -153,6 +167,50 @@ namespace PetitPlanetFpsUnlocker
             public uint dwUIContext;
             public IntPtr pSignatureSettings;
         }
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct FileInformation
+        {
+            public uint Attributes;
+            public System.Runtime.InteropServices.ComTypes.FILETIME CreationTime, LastAccessTime, LastWriteTime;
+            public uint VolumeSerialNumber, SizeHigh, SizeLow, NumberOfLinks, FileIndexHigh, FileIndexLow;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct FileIdInformation
+        {
+            public ulong VolumeSerialNumber, FileIdLow, FileIdHigh;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        internal static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int infoClass,
+            out FileIdInformation info, uint size);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        internal static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileInformation info);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+        internal static extern SafeFileHandle CreateFileW(string path, uint access, uint share,
+            IntPtr security, uint disposition, uint flags, IntPtr template);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+        internal static extern uint GetShortPathNameW(string path, StringBuilder shortPath, uint size);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+        internal static extern uint GetFinalPathNameByHandleW(SafeFileHandle file, StringBuilder path, uint size, uint flags);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+        internal static extern bool QueryFullProcessImageNameW(IntPtr process, uint flags, StringBuilder path, ref int size);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        internal static extern SafeProcessHandle OpenProcess(uint access, bool inherit, uint pid);
+
+        [DllImport("kernel32.dll", EntryPoint = "QueryFullProcessImageNameW", CharSet = CharSet.Unicode,
+            ExactSpelling = true, SetLastError = true)]
+        internal static extern bool QueryProcessImageName(SafeProcessHandle process, uint flags, StringBuilder path, ref int size);
+
+        [DllImport("psapi.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+        internal static extern uint GetMappedFileNameW(IntPtr process, IntPtr address, StringBuilder path, uint size);
 
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         public static extern bool CreateProcessW(

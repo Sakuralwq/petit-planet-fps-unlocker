@@ -2,23 +2,33 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 
 namespace PetitPlanetFpsUnlocker.Tests
 {
-    internal static class SelfTests
+    internal static partial class SelfTests
     {
         private static int _passed;
         private static int _failed;
 
-        private static int Main()
+        [STAThread]
+        private static int Main(string[] args)
         {
+            AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling", false);
+            AppContext.SetSwitch("Switch.System.IO.BlockLongPaths", false);
+            if (args.Length == 2 && args[0] == "--fps-probe")
+                return RunFpsProbe(args[1], false);
+            if (args.Length == 2 && args[0] == "--other-module-probe")
+                return RunFpsProbe(args[1], true);
+            if (args.Length == 4 && args[0] == "--module-probe")
+                return RunModuleProbe(args);
             Console.WriteLine("=== PetitPlanetFpsUnlocker Automated Self-Tests ===");
             Console.WriteLine("Scope: Offline PE parsing, signature uniqueness, memory bounds, FPS clamping,");
             Console.WriteLine("       process/thread lifecycle, session isolation, config I/O, and launch args.");
-            Console.WriteLine("Note : Live game process launch and runtime memory writes are NOT covered by this offline suite.");
+            Console.WriteLine("Note : Runtime writes use only synthetic test children. The official game is never launched or modified.");
             Console.WriteLine();
 
             string testLogDir = Path.Combine(Path.GetTempPath(), "pp_fps_diag_" + Guid.NewGuid().ToString("N"));
@@ -26,6 +36,26 @@ namespace PetitPlanetFpsUnlocker.Tests
 
             try
             {
+                RunTest("[v5 Unit] Unions, negative origins, mixed displays, gaps and overflow", TestRegions);
+                RunTest("[v5 Windows] Real window events, no focus, fallback and geometry", TestWindows);
+                RunTest("[v5 Windows] Multiple renderers, recreation and missing HWND", TestRenderers);
+                RunTest("[v5 Integration] Visibility wake, denial and stale hooks", TestVisibilityDenial);
+                RunTest("[v5 Integration] Validation and late discovery barriers", TestLateRequests);
+                RunTest("[v5] Optional priority capability isolation and restoration", TestCapabilities);
+                RunTest("[v5] Request barrier, cancellation and live target", TestRequest);
+                RunTest("[v5] End invalid wait, deny new launch and no synthetic exit", TestAbandon);
+                RunTest("[v4] Complete PSAPI enumeration and native error propagation", TestEnumeration);
+                RunTest("[v4] Toolhelp completion and failed traversal", TestSnapshot);
+                RunTest("[v4] Issue 1 at 85 seconds, deny and scene reset", TestLateModuleFaults);
+                RunTest("[v4] Retry recovery, exhaustion, deadline, cancel and exit", TestModuleRetry);
+                RunTest("[v4] Startup access denial and state cleanup", TestStartupDenied);
+                RunTest("[v4] Cross-region coverage and image protection", TestImageRegions);
+                RunTest("[v4 Win32] Same DLL as image view and loader module", TestLoaderView);
+                RunTest("[v4 Win32] Journal deletion failure and PID reuse", TestRecoveryIdentity);
+                RunTest("[v4] Loaded code recheck and post-verification short read", TestImageSampling);
+                RunTest("[v4] Preserve external window and priority changes", TestExternalChanges);
+                RunTest("[v4] Slow install scan, cancellation, duplicate prevention and close", TestSlowUi);
+                RunTest("[v4] Rejected automatic candidate stays suppressed", TestAutoSuppression);
                 // Existing 17 baseline tests
                 RunTest("FPS range validation & clamping", TestFpsBounds);
                 RunTest("FindUniquePattern bounds & duplicate detection", TestFindUniquePattern);
@@ -93,6 +123,34 @@ namespace PetitPlanetFpsUnlocker.Tests
                 RunTest("[R4-02 Win32 API] Real WinVerifyTrust clears LastError(0) before each native call", TestR4RealWinVerifyTrustClearsLastErrorBeforeCall);
                 RunTest("[R4-03 Mock/Unit] Launch verification order: Authenticode strictly before PE & FileVersionInfo", TestR4VerificationOrderAuthenticodeBeforePeAndFvi);
                 RunTest("[R4-04 Mock/Unit] AppConfig user-facing error & backup path redaction", TestR4AppConfigUserFacingPathRedaction);
+                RunTest("[Windows integration] Protected CreateProcessW and DLL mapping", () => TestProtectedLoader(false));
+                RunTest("[Windows integration] Long path CreateProcessW and DLL mapping", () => TestProtectedLoader(true));
+                RunTest("[Windows integration] Protected scan, write and independent readback", TestLiveFps);
+                RunTest("[Windows integration] Adopt independent child, reject reuse and detach", TestAttachment);
+                RunTest("[Windows integration] Different mapping stops before FPS update", TestOtherMapping);
+                RunTest("[Windows API] Four read-only registry views", TestRegistryViews);
+                RunTest("[Filesystem] Missing, stale and malformed registry candidates", TestRegistryCandidates);
+                RunTest("[Windows API] Read-only display enumeration and requests", TestDisplayChoices);
+                RunTest("[Windows integration] Controlled window, journal and priority", TestWindowRecovery);
+                RunTest("[Windows integration] Restore window while minimized", TestMinimizedRestore);
+                RunTest("[UI] Options round trip and invalid recovery", TestOptions);
+                RunTest("[UI] Main form FPS bounds and presets", TestMainControls);
+                RunTest("[Unit] Automatic adoption debounce, stop, timeout and PID reuse", TestDiscoveryWindow);
+                RunTest("[Unit] Visibility, background and limits", TestFocus);
+                RunTest("[Mock] Exit requests close after resource cleanup", TestCloseOnExit);
+                RunTest("[Mock] Failed readback prevents further writes", TestBadReadback);
+                RunTest("[Config] Legacy migration, unknown FPS and boundaries", TestLegacyOptions);
+                RunTest("[Windows API] WinTrust handle through close and concurrent Dispose", TestWinTrustHandleLifetime);
+                RunTest("[Windows API] EXE alias remains too long", TestUnusableAlias);
+                RunTest("[Filesystem + unit] Invalid path edit preserves saved selection", TestInvalidEdit);
+                RunTest("[Filesystem + mock process] Confirmation binds both files and expires", TestConfirmationReplacement);
+                RunTest("[Filesystem + mock process] Launch rescans same-size same-time DLL", TestFreshLaunchScan);
+                RunTest("[Windows API] Signer and share denial after verification", TestSignedOpenFiles);
+                RunTest("[Filesystem + unit] Local target paths and stale selection", TestGamePathSelection);
+                RunTest("[Mock + file identity] Duplicate check precedes trust", TestDuplicateBeforeTrust);
+                RunTest("[Mock] Retry attaches only to original process", TestRetryMonitoring);
+                RunTest("[Mock concurrency] Tracked wait excludes disposal", TestTrackedWaitLifetime);
+                RunTest("[Unit] Error redaction preserves Win32 text", TestRedactionDiagnosticSuffix);
             }
             finally
             {
@@ -103,6 +161,1039 @@ namespace PetitPlanetFpsUnlocker.Tests
             Console.WriteLine();
             Console.WriteLine(string.Format("Results: {0} passed, {1} failed.", _passed, _failed));
             return _failed == 0 ? 0 : 1;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+        private static extern IntPtr LoadLibraryW(string path);
+
+        [DllImport("kernel32.dll")]
+        private static extern bool FreeLibrary(IntPtr module);
+
+        // A data-only, no-entry-point x64 DLL. Its synthetic signature is never executed.
+        private static byte[] BuildLoadableFixture()
+        {
+            byte[] pe = BuildSyntheticPe(true, 1, 0x2010, 0x400, 0x400, -1, 0, false);
+            const int opt = 0x98;
+            WriteUInt16(pe, opt - 2, 0x2022);
+            WriteUInt32(pe, opt + 28, 3);
+            WriteUInt32(pe, opt + 32, 4096);
+            WriteUInt32(pe, opt + 36, 512);
+            WriteUInt16(pe, opt + 40, 6);
+            WriteUInt16(pe, opt + 48, 6);
+            WriteUInt32(pe, opt + 56, 0x3000);
+            WriteUInt16(pe, opt + 68, 3);
+            WriteUInt32(pe, opt + 108, 16);
+            WriteUInt32(pe, opt + 240 + 36, 0x60000020);
+            WriteUInt32(pe, opt + 240 + 76, 0xc0000040);
+            return pe;
+        }
+
+        // The x64 entry stub is built alongside the tests by Framework ilasm.
+        internal static void PrepareProbe(string path)
+        {
+            string host = Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Fixture.exe");
+            File.Copy(host, path);
+            File.Copy(typeof(SelfTests).Assembly.Location, Path.Combine(Path.GetDirectoryName(path), "PetitPlanetFpsUnlocker.Tests.exe"));
+        }
+
+        private static string ProbeArgs(params string[] args)
+        {
+            return string.Join(" ", args.Select(a => "\"" + a + "\""));
+        }
+
+        internal static int RunFpsProbe(string key, bool differentModule)
+        {
+            string root = AppDomain.CurrentDomain.BaseDirectory;
+            string dll = Path.Combine(differentModule ? Path.Combine(root, "other") : root, "UnityPlayer.dll");
+            IntPtr module = LoadLibraryW(dll);
+            if (module == IntPtr.Zero) return 2;
+            try
+            {
+                using (var stop = EventWaitHandle.OpenExisting(key + "_stop"))
+                {
+                    int last = int.MinValue;
+                    var timer = Stopwatch.StartNew();
+                    do
+                    {
+                        // Independent fixture layout, never supplied to the engine.
+                        int value = Marshal.ReadInt32(module, 0x2010);
+                        if (last != value)
+                        {
+                            using (var observed = EventWaitHandle.OpenExisting(key + "_" + value)) observed.Set();
+                            last = value;
+                        }
+                        if (stop.WaitOne(10)) return 0;
+                    } while (timer.ElapsedMilliseconds < 20000);
+                }
+                return 3;
+            }
+            finally { FreeLibrary(module); }
+        }
+
+        private static void TestLiveFps()
+        {
+            string key = "pp_fps_" + Guid.NewGuid().ToString("N");
+            string dir = Path.Combine(Path.GetTempPath(), key);
+            Directory.CreateDirectory(dir);
+            string path = Path.Combine(dir, "PetitPlanet.exe");
+            string args = ProbeArgs("--fps-probe",key);
+            try
+            {
+                PrepareProbe(path);
+                File.WriteAllBytes(Path.Combine(dir, "UnityPlayer.dll"), BuildLoadableFixture());
+                using (var initial = new EventWaitHandle(false, EventResetMode.ManualReset, key + "_-1"))
+                using (var first = new EventWaitHandle(false, EventResetMode.ManualReset, key + "_120"))
+                using (var second = new EventWaitHandle(false, EventResetMode.ManualReset, key + "_240"))
+                using (var minimum = new EventWaitHandle(false, EventResetMode.ManualReset, key + "_1"))
+                using (var maximum = new EventWaitHandle(false, EventResetMode.ManualReset, key + "_1000"))
+                using (var stop = new EventWaitHandle(false, EventResetMode.ManualReset, key + "_stop"))
+                using (var form = new MainForm(new AppConfig { GamePath = "", LaunchArgs = "", AutoClose = true, MinimizeToTrayOnClose = true }))
+                {
+                    var engine = form.Engine;
+                    bool closedAfterCleanup = false;
+                    form.FormClosed += delegate
+                    {
+                        closedAfterCleanup = engine.State == EngineState.GameExited && !engine.IsRunning &&
+                            engine.ActivePid == 0 && engine.EffectiveFps == 0 && engine.CloseAfterExit;
+                    };
+                    Assert(form.Handle != IntPtr.Zero, "Create hidden UI handle for genuine BeginInvoke delivery");
+                    engine.StatusChanged += (message, failed) => Console.WriteLine("Probe worker: " + message);
+                    string error;
+                    bool confirm;
+                    Assert(!engine.StartGameAndUnlock(path, args, false, out confirm, out error) && confirm,
+                        "Unsigned fixture must require confirmation: " + error);
+                    Assert(engine.StartGameAndUnlock(path, args, true, out confirm, out error), "Launch fixture: " + error);
+                    try
+                    {
+                        Assert(first.WaitOne(5000) && engine.State == EngineState.Monitoring, "Child must observe 120 FPS");
+                        engine.TargetFps = 240;
+                        Assert(second.WaitOne(3000), "Child must observe updated 240 FPS");
+                        engine.TargetFps = 1;
+                        Assert(minimum.WaitOne(3000), "Child must observe 1 FPS");
+                        engine.TargetFps = 1000;
+                        Assert(maximum.WaitOne(3000) && WaitUntil(() => engine.EffectiveFps == 1000, 1000), "Child and parent read back 1000 FPS");
+                    }
+                    finally
+                    {
+                        stop.Set();
+                        WaitUntil(() => engine.State == EngineState.GameExited || engine.CheckTrackedProcessExited(), 3000);
+                    }
+                    Assert(WaitUntil(() => engine.State == EngineState.GameExited && !engine.IsRunning, 3000), "Stop on exit");
+                    Assert(WaitUntil(delegate
+                    {
+                        System.Windows.Forms.Application.DoEvents();
+                        return form.IsDisposed;
+                    }, 3000) && closedAfterCleanup, "Confirmed exit closes the form despite minimize-to-tray preference");
+                }
+            }
+            finally { TryDeleteDirectory(dir); }
+        }
+
+        private static void TestOtherMapping()
+        {
+            string key = "pp_other_" + Guid.NewGuid().ToString("N");
+            string dir = Path.Combine(Path.GetTempPath(), key);
+            string other = Path.Combine(dir, "other");
+            Directory.CreateDirectory(other);
+            try
+            {
+                string exe = Path.Combine(dir, "PetitPlanet.exe");
+                PrepareProbe(exe);
+                File.WriteAllBytes(Path.Combine(dir, "UnityPlayer.dll"), BuildLoadableFixture());
+                File.Copy(Path.Combine(dir, "UnityPlayer.dll"), Path.Combine(other, "UnityPlayer.dll"));
+                using (var ready = new EventWaitHandle(false, EventResetMode.ManualReset, key + "_-1"))
+                using (var changed = new EventWaitHandle(false, EventResetMode.ManualReset, key + "_120"))
+                using (var stop = new EventWaitHandle(false, EventResetMode.ManualReset, key + "_stop"))
+                using (var engine = new FpsUnlockerEngine())
+                {
+                    string error, args = ProbeArgs("--other-module-probe",key);
+                    bool prompt;
+                    Assert(!engine.StartGameAndUnlock(exe, args, false, out prompt, out error) && prompt, "Prompt for test pair");
+                    Assert(engine.StartGameAndUnlock(exe, args, true, out prompt, out error), "Launch other mapping: " + error);
+                    try
+                    {
+                        Assert(ready.WaitOne(5000) && WaitUntil(() => engine.CanRetryMonitoring, 4000), "Stop at module mismatch");
+                        Assert(!changed.WaitOne(100) && engine.EffectiveFps == 0, "Child still reports original value");
+                    }
+                    finally { stop.Set(); }
+                    Assert(WaitUntil(() => engine.CheckTrackedProcessExited(), 3000), "Release tracked fixture");
+                }
+            }
+            finally { TryDeleteDirectory(dir); }
+        }
+
+        private static void TestAttachment()
+        {
+            string key = "pp_attach_" + Guid.NewGuid().ToString("N");
+            string dir = Path.Combine(Path.GetTempPath(), key);
+            Directory.CreateDirectory(dir);
+            try
+            {
+                string path = Path.Combine(dir, "PetitPlanet.exe");
+                PrepareProbe(path);
+                File.WriteAllBytes(Path.Combine(dir, "UnityPlayer.dll"), BuildLoadableFixture());
+                using (var ready = new EventWaitHandle(false, EventResetMode.ManualReset, key + "_-1"))
+                using (var written = new EventWaitHandle(false, EventResetMode.ManualReset, key + "_120"))
+                using (var reduced = new EventWaitHandle(false, EventResetMode.ManualReset, key + "_30"))
+                using (var stop = new EventWaitHandle(false, EventResetMode.ManualReset, key + "_stop"))
+                using (var child = Process.Start(new ProcessStartInfo(path, ProbeArgs("--window-probe",key))
+                    { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = dir }))
+                using (var engine = new FpsUnlockerEngine())
+                {
+                    try
+                    {
+                        Assert(ready.WaitOne(5000), "Independent fixture initialized");
+                        var game = new GameCandidate { Pid = (uint)child.Id, Created = child.StartTime.ToFileTimeUtc() };
+                        string prompt, error;
+                        string discoveryError;
+                        var detected = GameDiscovery.FindSingle(out discoveryError);
+                        Assert(detected != null && detected.Key == game.Key && GameDiscovery.InspectModule(detected).State == ModuleState.Found,
+                            "Discover the independent fixture by PID and time: " + discoveryError);
+                        Assert(!engine.Attach(detected, path, true, null, out prompt, out error) && prompt == null &&
+                            !child.HasExited && !written.WaitOne(0), "Untrusted parent cannot auto-attach the fixture");
+                        using (var secondReady = new EventWaitHandle(false, EventResetMode.ManualReset, key + "b_-1"))
+                        using (var secondStop = new EventWaitHandle(false, EventResetMode.ManualReset, key + "b_stop"))
+                        using (var another = Process.Start(new ProcessStartInfo(path, ProbeArgs("--fps-probe",key + "b"))
+                            { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = dir }))
+                        {
+                            Assert(secondReady.WaitOne(5000) && GameDiscovery.FindSingle(out discoveryError) == null && discoveryError != null,
+                                "Multiple same-name processes must be rejected");
+                            secondStop.Set();
+                            Assert(another.WaitForExit(5000) && !child.HasExited, "Independent fixture shutdown");
+                        }
+                        game.Created++;
+                        Assert(!engine.Attach(game, path, false, null, out prompt, out error) && prompt == null,
+                            "Creation-time mismatch must stop before verification");
+                        game.Created--;
+                        Assert(!engine.Attach(game, path, false, null, out prompt, out error) && prompt != null,
+                            "Manual attachment must verify both unsigned fixtures: " + error);
+                        engine.Options = new AppConfig { ReduceBackground = true, BackgroundFps = 30 };
+                        Assert(engine.Attach(game, path, false, prompt, out prompt, out error), "Attach: " + error);
+                        Assert(written.WaitOne(3000) && engine.IsAttached && engine.ActivePid == game.Pid, "Attached child observed 120");
+                        Assert(!reduced.WaitOne(200), "Visible independent window is not reduced");
+                        Assert(ShowWindowAsync(DisplayManager.GameWindow(game.Pid,game.Created),6),"Minimize controlled game");
+                        Assert(reduced.WaitOne(4000) && engine.TargetFps == 120, "Background fixture receives 30 without changing configured FPS");
+                        Assert(!engine.Attach(game, path, false, null, out prompt, out error), "No duplicate adoption");
+                        AssertEqual(game.Key, engine.ActiveGameKey, "Stop identity uses PID and exact creation time");
+                        Assert(engine.StopMonitoring() && !child.HasExited, "Detach leaves independent game running");
+                        AssertEqual(EngineState.UserStopped, engine.State, "Attached session cleaned up");
+                        // Simulate a lost owner with a journal for the still-running fixture.
+                        var abandoned = new DisplayManager(Path.Combine(dir, "interrupted.dat"));
+                        abandoned.Apply(new AppConfig(), game.Pid, game.Created, child.Handle, IntPtr.Zero, true);
+                        Assert(abandoned.Recover().Contains("保留"), "Live game defers crash recovery");
+                    }
+                    finally
+                    {
+                        stop.Set();
+                        Assert(child.WaitForExit(5000) && child.ExitCode == 0, "Fixture exits on its own signal");
+                    }
+                    string interrupted = Path.Combine(dir, "interrupted.dat");
+                    Assert(new DisplayManager(interrupted).Recover().Contains("已清理") && !File.Exists(interrupted),
+                        "Recover interrupted session after confirmed child exit");
+                }
+            }
+            finally { TryDeleteDirectory(dir); }
+        }
+
+        private static void TestRegistryCandidates()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            string other = Path.Combine(dir, "other");
+            Directory.CreateDirectory(other);
+            try
+            {
+                var paths = new List<string>();
+                string exe = Path.Combine(dir, "PetitPlanet.exe");
+                foreach (string value in new[] { null, "", dir, "bad\0path", "relative", other })
+                    GameDiscovery.AddPath(paths, value);
+                File.WriteAllText(exe, "invalid");
+                File.WriteAllText(Path.Combine(other, "UnityPlayer.dll"), "other");
+                GameDiscovery.AddPath(paths, exe);
+                AssertEqual(0, paths.Count, "Missing or mismatched pairs cannot be offered");
+                string wrong = Path.Combine(dir, "Other.exe");
+                File.WriteAllText(wrong, "other");
+                File.WriteAllText(Path.Combine(dir, "UnityPlayer.dll"), "invalid");
+                GameDiscovery.AddPath(paths, wrong);
+                AssertEqual(0, paths.Count, "Reject wrong EXE name");
+                GameDiscovery.AddPath(paths, "\"" + dir + "\"");
+                AssertEqual(1, paths.Count, "Candidate still requires signed-file validation");
+                LaunchFiles pair = null;
+                try
+                {
+                    string selected, parent, version, error;
+                    bool known, prompt;
+                    uint rva, size;
+                    Assert(!FpsUnlockerEngine.ValidateProtectedTarget(paths[0], null, out pair, out selected,
+                        out parent, out rva, out size, out version, out known, out prompt, out error),
+                        "Invalid files must never be automatically accepted");
+                }
+                finally { if (pair != null) pair.Dispose(); }
+                File.Delete(exe);
+                GameDiscovery.AddPath(paths, dir);
+                AssertEqual(1, paths.Count, "Stale record adds no new selection");
+            }
+            finally { TryDeleteDirectory(dir); }
+        }
+
+        private static void TestRegistryViews()
+        {
+            foreach (Microsoft.Win32.RegistryHive hive in new[] { Microsoft.Win32.RegistryHive.CurrentUser, Microsoft.Win32.RegistryHive.LocalMachine })
+            foreach (Microsoft.Win32.RegistryView view in new[] { Microsoft.Win32.RegistryView.Registry32, Microsoft.Win32.RegistryView.Registry64 })
+            using (var root = Microsoft.Win32.RegistryKey.OpenBaseKey(hive, view))
+            {
+                int count = 0;
+                foreach (string path in GameDiscovery.InstallPaths(root))
+                {
+                    string canonical, error;
+                    Assert(FpsUnlockerEngine.ValidateGameExecutablePath(path, out canonical, out error), "Valid registry candidate");
+                    count++;
+                }
+                Console.WriteLine("Registry {0} {1}: {2} candidate(s)", hive, view, count);
+            }
+            string detected = GameDiscovery.FindInstallation();
+            Console.WriteLine("Read-only verified installation: " + (detected != null));
+            if (detected != null)
+                Assert(File.Exists(Path.Combine(Path.GetDirectoryName(detected), "UnityPlayer.dll")), "DLL must exist");
+        }
+
+        private static void TestDisplayChoices()
+        {
+            var primary = DisplayManager.Find("");
+            Assert(primary != null && primary.Screen.Primary, "Identify current primary display");
+            Assert(DisplayManager.Modes(primary).Count > 0, "Enumerate supported display modes");
+            var supported = DisplayManager.Modes(primary)[0];
+            Assert(DisplayManager.TestMode(primary, supported).Same(supported), "Windows accepts CDS_TEST for an enumerated mode");
+            Assert(DisplayManager.Find(primary.Id).Current.Same(primary.Current), "CDS_TEST leaves desktop unchanged");
+            var work = new System.Drawing.Rectangle(-1920, -100, 1920, 1040);
+            AssertEqual(work, DisplayManager.Fit(work, 4000, 5000), "Fit to negative-coordinate work area");
+            Assert(DisplayManager.Find("missing-" + Guid.NewGuid()) == null, "Do not silently switch monitors");
+            var config = new AppConfig { WindowMode = WindowMode.Exclusive, MonitorId = primary.Id };
+            string args = DisplayManager.LaunchArguments(config);
+            Assert(args.Contains("-window-mode exclusive") && args.Contains("-screen-fullscreen 1"), "Native exclusive request");
+            config.CustomMode = true;
+            config.Refresh = 1973;
+            bool rejected = false;
+            try { DisplayManager.LaunchArguments(config); }
+            catch (IOException) { rejected = true; }
+            Assert(rejected, "Unsupported mode must fail before launch");
+        }
+
+        private static void TestMinimizedRestore()
+        {
+            string journal = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".dat");
+            using (var owner = Process.GetCurrentProcess())
+            using (var form = new System.Windows.Forms.Form { ShowInTaskbar = false, Opacity = 0, Text = "Minimized restore" })
+            {
+                form.Show();
+                System.Windows.Forms.Application.DoEvents();
+                var initial = form.Bounds;
+                int style = DisplayManager.ReadStyle(form.Handle, -16);
+                bool activated = false;
+                var manager = new DisplayManager(journal);
+                try
+                {
+                    manager.Apply(new AppConfig { WindowMode = WindowMode.FullWindow }, (uint)owner.Id,
+                        owner.StartTime.ToFileTimeUtc(), owner.Handle, form.Handle, true);
+                    System.Windows.Forms.Application.DoEvents();
+                    Assert(form.Bounds != initial, "Applied different geometry before minimizing");
+                    form.WindowState = System.Windows.Forms.FormWindowState.Minimized;
+                    Assert(DisplayManager.IsIconic(form.Handle) && !DisplayManager.IsForeground((uint)owner.Id),
+                        "Minimized application is in the background");
+                    form.Activated += delegate { activated = true; };
+                }
+                finally
+                {
+                    string failure = manager.Restore(owner.Handle);
+                    Assert(failure == null, "Detach while minimized: " + failure);
+                }
+                Assert(DisplayManager.IsIconic(form.Handle), "Detach must not activate the window");
+                Assert(!activated, "Detach must not steal focus");
+                form.WindowState = System.Windows.Forms.FormWindowState.Normal;
+                AssertEqual(initial, form.Bounds, "Restore normal bounds after detach while minimized");
+                AssertEqual(style, DisplayManager.ReadStyle(form.Handle, -16), "Recover original frame after minimize");
+                Assert(!File.Exists(journal), "Restoration completed");
+            }
+        }
+
+        private static void TestWindowRecovery()
+        {
+            string journal = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".dat");
+            using (var owner = Process.GetCurrentProcess())
+            using (var window = new System.Windows.Forms.Form { ShowInTaskbar = false, Opacity = 0, Text = "Display test" })
+            {
+                window.Show();
+                var initial = window.Bounds;
+                int style = DisplayManager.ReadStyle(window.Handle, -16);
+                int extended = DisplayManager.ReadStyle(window.Handle, -20);
+                var priority = owner.PriorityClass;
+                File.WriteAllText(journal, "pending");
+                try
+                {
+                    var blocked = new DisplayManager(journal);
+                    bool rejected = false;
+                    try
+                    {
+                        blocked.Apply(new AppConfig { WindowMode = WindowMode.FullWindow, Priority = -1 },
+                            (uint)owner.Id, owner.StartTime.ToFileTimeUtc(), owner.Handle, window.Handle, true);
+                    }
+                    catch (IOException) { rejected = true; }
+                    owner.Refresh();
+                    Assert(rejected && File.ReadAllText(journal) == "pending", "Never replace an unresolved journal");
+                    Assert(initial == window.Bounds && priority == owner.PriorityClass &&
+                        style == DisplayManager.ReadStyle(window.Handle, -16), "No mutation if journal commit fails");
+                }
+                finally { File.Delete(journal); }
+                foreach (WindowMode mode in new[] { WindowMode.Borderless, WindowMode.FullWindow, WindowMode.Windowed })
+                {
+                    var config = new AppConfig { WindowMode = mode, Priority = -1 };
+                    var manager = new DisplayManager(journal);
+                    try
+                    {
+                        manager.Apply(config, (uint)owner.Id, owner.StartTime.ToFileTimeUtc(), owner.Handle, window.Handle, false);
+                        Assert(File.Exists(journal), "Persisted before changes");
+                        AssertEqual(mode == WindowMode.Windowed ? 0xcf0000 : 0,
+                            DisplayManager.ReadStyle(window.Handle, -16) & 0xcf0000, "Read back actual window frame");
+                        Assert(new DisplayManager(journal).Recover().Contains("保留") && File.Exists(journal), "Do not recover a live session");
+                        if (mode == WindowMode.FullWindow)
+                            AssertEqual(DisplayManager.Find("").Screen.Bounds, window.Bounds, "Borderless fullscreen covers primary");
+                        owner.Refresh();
+                        AssertEqual(ProcessPriorityClass.BelowNormal, owner.PriorityClass, "Priority applied");
+                    }
+                    finally { Assert(manager.Restore(owner.Handle) == null, "Restore succeeds"); }
+                    owner.Refresh();
+                    AssertEqual(priority, owner.PriorityClass, "Original priority restored");
+                    AssertEqual(initial, window.Bounds, "Original window bounds restored");
+                    AssertEqual(style, DisplayManager.ReadStyle(window.Handle, -16), "Original window style restored");
+                    AssertEqual(extended, DisplayManager.ReadStyle(window.Handle, -20), "Original extended style restored");
+                    Assert(!File.Exists(journal), "Completed journal removed");
+                }
+                var interrupted = new DisplayManager(journal);
+                try
+                {
+                    interrupted.Apply(new AppConfig { WindowMode = WindowMode.Borderless },
+                        (uint)owner.Id, owner.StartTime.ToFileTimeUtc(), owner.Handle, window.Handle, true);
+                    Assert(interrupted.Restore(IntPtr.Zero) != null && File.Exists(journal),
+                        "Failed process check keeps recovery journal");
+                }
+                finally { Assert(interrupted.Restore(owner.Handle) == null, "Retry recovery with the original live handle"); }
+                Assert(!File.Exists(journal) && initial == window.Bounds, "Successful recovery removes only its own journal");
+            }
+        }
+
+        private static void TestOptions()
+        {
+            var config = new AppConfig { Width = 1280, Height = 720, Refresh = 60, WindowMode = WindowMode.Borderless,
+                AutoAttach = true, AutoClose = true, ReduceBackground = true, BackgroundFps = 12, Priority = -1 };
+            using (var dialog = new OptionsForm(config, System.Drawing.SystemFonts.MessageBoxFont))
+                Assert(dialog.Controls.Count > 10 && dialog.AcceptButton != null, "Options UI has usable settings and save");
+            string dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                string ini = Path.Combine(dir, "prefs.ini"), message;
+                Assert(config.Save(ini, out message), "Save options " + message);
+                var saved = AppConfig.Load(ini, out message);
+                Assert(saved.Width == 1280 && saved.Height == 720 && saved.WindowMode == WindowMode.Borderless &&
+                    saved.AutoAttach && saved.AutoClose && saved.ReduceBackground && saved.BackgroundFps == 12 &&
+                    saved.Priority == -1, "Options persisted");
+                string journal = Path.Combine(dir, "invalid.dat");
+                File.WriteAllText(journal, "corrupt");
+                Assert(new DisplayManager(journal).Recover() != null && File.Exists(journal), "Preserve unreadable journal");
+            }
+            finally { TryDeleteDirectory(dir); }
+        }
+
+        private static void TestDiscoveryWindow()
+        {
+            var policy = new DiscoveryWindow();
+            var game = new GameCandidate { Pid = 245, Created = 100 };
+            int calls = 0;
+            Func<GameCandidate, bool> ready = candidate => ++calls >= 2;
+            AssertEqual(DiscoveryWindow.Decision.Debounce, policy.Observe(game, ready), "First observation");
+            policy.Observe(null, ready);
+            policy.Observe(game, ready);
+            AssertEqual(DiscoveryWindow.Decision.Debounce, policy.Observe(game, ready), "Disappearance resets observations");
+            AssertEqual(0, calls, "No module checks before debounce");
+            AssertEqual(DiscoveryWindow.Decision.WaitForModule, policy.Observe(game, ready), "Module not yet ready");
+            AssertEqual(DiscoveryWindow.Decision.Attach, policy.Observe(game, ready), "Ready for identity checks");
+            policy.Handled(game);
+            AssertEqual(DiscoveryWindow.Decision.Ignore, policy.Observe(game, ready), "No duplicate checks");
+            policy.Stop(game.Key);
+            policy.Reset(false);
+            AssertEqual(DiscoveryWindow.Decision.Ignore, policy.Observe(game, ready), "Changing display settings cannot undo stop");
+            game.Created++;
+            for (int i = 1; i <= 60; i++)
+                AssertEqual(i < 3 ? DiscoveryWindow.Decision.Debounce :
+                    i < 60 ? DiscoveryWindow.Decision.WaitForModule : DiscoveryWindow.Decision.Timeout,
+                    policy.Observe(game, item => false), "New process with recycled PID, tick " + i);
+            AssertEqual(DiscoveryWindow.Decision.Ignore, policy.Observe(game, ready), "No retry loop after timeout");
+            policy.Reset(true);
+            AssertEqual(DiscoveryWindow.Decision.Debounce, policy.Observe(game, ready), "Explicit toggle permits fresh check");
+        }
+
+        private static void TestMainControls()
+        {
+            var config = new AppConfig { GamePath = "", TargetFps = 1000 };
+            using (var form = new MainForm(config))
+            {
+                var group = form.Controls.OfType<System.Windows.Forms.GroupBox>().Single();
+                var slider = group.Controls.OfType<System.Windows.Forms.TrackBar>().Single();
+                var number = group.Controls.OfType<System.Windows.Forms.NumericUpDown>().Single();
+                Assert(slider.Minimum == 1 && slider.Maximum == 1000 && number.Minimum == 1 && number.Maximum == 1000,
+                    "All controls share the configured range");
+                Assert(number.Value == 1000 && slider.Value == 1000, "Restore the maximum");
+                Assert(group.Text.Contains("1000 FPS") && form.Text.Contains("1.0.2") && !form.Text.Contains("-dev"), "Title and group keep units and version");
+                AssertEqual(11,group.Controls.OfType<System.Windows.Forms.Button>().Count(),"All numeric presets");
+                foreach (int fps in new[] { 30, 60, 90, 120, 144, 165, 240, 360, 480, 600, 1000 })
+                {
+                    var button = group.Controls.OfType<System.Windows.Forms.Button>().Single(
+                        item => item.Text == fps.ToString());
+                    Assert(group.ClientRectangle.Contains(button.Bounds), "Preset fits: " + fps);
+                    var size = System.Windows.Forms.TextRenderer.MeasureText(button.Text, button.Font);
+                    Assert(size.Width <= button.Width - 4 && size.Height <= button.Height - 2, "No hidden suffix or clipping " + fps);
+                }
+                slider.Value = 1;
+                Assert(number.Value == 1 && config.TargetFps == 1, "Slider updates numeric input and configuration");
+                foreach (string invalid in new[] { "0", "-1", "1001", "99999999999999999999999999999999999999", "abc" })
+                {
+                    number.Text = invalid;
+                    form.CommitPendingFpsInput();
+                    int value;
+                    Assert(int.TryParse(number.Text, out value) && AppConfig.IsValidFps(value) && slider.Value == value &&
+                        config.TargetFps == value && form.Engine.TargetFps == value, "Reject invalid typed FPS: " + invalid);
+                }
+            }
+        }
+
+        private static void TestFocus()
+        {
+            AssertEqual(120, Occlusion.Limit(120,30,WindowVisibility.Visible), "Short focus loss while visible");
+            AssertEqual(120, Occlusion.Limit(120,30,WindowVisibility.Unknown), "A switch alone proves nothing");
+            AssertEqual(30, Occlusion.Limit(120,30,WindowVisibility.NotVisible), "Background target");
+            AssertEqual(1, Occlusion.Limit(1,30,WindowVisibility.NotVisible), "Background never increases target");
+            AssertEqual(240, Occlusion.Limit(240,30,WindowVisibility.Visible), "Immediate restore without focus");
+            AssertEqual(1000, Occlusion.Limit(1000,30,WindowVisibility.Unknown), "Restore latest target if uncertain");
+            Assert(!DisplayManager.IsForeground(0), "No null foreground identity");
+        }
+
+        private static void TestCloseOnExit()
+        {
+            var backend = new FakeProcessBackend();
+            using (var engine = new FpsUnlockerEngine(backend))
+            using (var done = new ManualResetEvent(false))
+            {
+                engine.Options = new AppConfig { AutoClose = true };
+                engine.FpsPollIntervalMs = 10;
+                bool cleaned = false;
+                engine.GameExited += delegate
+                {
+                    cleaned = engine.CloseAfterExit && !engine.IsRunning && backend.IsHandleClosed(backend.LastWriteHandle);
+                    done.Set();
+                };
+                string error;
+                Assert(engine.StartGameAndUnlock(@"C:\FakeGame\PetitPlanet.exe", "", out error), "Start: " + error);
+                Assert(WaitUntil(() => engine.EffectiveFps == 120, 3000), "Readback complete");
+                backend.ProcessExited = true;
+                Assert(done.WaitOne(3000) && cleaned && engine.EffectiveFps == 0, "Cleanup precedes automatic close");
+                int writes = backend.WriteCallCount;
+                engine.TargetFps = 480;
+                AssertEqual(writes, backend.WriteCallCount, "No writes after confirmed exit");
+            }
+        }
+
+        private static void TestBadReadback()
+        {
+            var backend = new FakeProcessBackend { IgnoreWrite = true };
+            using (var engine = new FpsUnlockerEngine(backend))
+            {
+                string error;
+                Assert(engine.StartGameAndUnlock(@"C:\FakeGame\PetitPlanet.exe", "", out error), "Start: " + error);
+                Assert(WaitUntil(() => engine.State == EngineState.MonitoringError, 3000), "Mismatched readback stops worker");
+                AssertEqual(1, backend.WriteCallCount, "No repeat writes on readback failure");
+                AssertEqual(2, backend.ReadCallCount, "Read before and after write");
+            }
+        }
+
+        private static void TestLegacyOptions()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                string path = Path.Combine(dir, "config.ini");
+                string warning;
+                File.WriteAllLines(path, new[] { @"GamePath=C:\Games\PetitPlanet.exe", "TargetFps=165",
+                    "MinimizeOnLaunch=False", "MinimizeToTrayOnClose=True", "LaunchArgs=-popupwindow" });
+                var config = AppConfig.Load(path, out warning);
+                Assert(config.TargetFps == 165 && !config.MinimizeOnLaunch && config.MinimizeToTrayOnClose &&
+                    config.LaunchArgs == "-popupwindow" && config.GamePath == @"C:\Games\PetitPlanet.exe", "Preserve v1.0.1");
+                Assert(!config.AutoAttach && !config.AutoClose && !config.ReduceBackground && !config.ChangeDesktop &&
+                    config.BackgroundFps == 30 && config.WindowMode == WindowMode.Unchanged, "Safe defaults");
+                foreach (string invalid in new[] { "0", "1001", "-1", "9999999999999", "invalid" })
+                {
+                    File.WriteAllText(path, "MinimizeOnLaunch=True\nTargetFps=" + invalid + "\nBackgroundFps=" + invalid);
+                    config = AppConfig.Load(path, out warning);
+                    Assert(config.TargetFps == 120 && config.BackgroundFps == 30 && !string.IsNullOrEmpty(warning),
+                        "Invalid FPS values: " + invalid);
+                }
+            }
+            finally { TryDeleteDirectory(dir); }
+        }
+
+        private static int RunModuleProbe(string[] args)
+        {
+            using (var ready = EventWaitHandle.OpenExisting(args[2]))
+            using (var done = EventWaitHandle.OpenExisting(args[3]))
+            {
+                IntPtr module = LoadLibraryW(args[1]);
+                if (module == IntPtr.Zero) return 2;
+                try
+                {
+                    ready.Set();
+                    return done.WaitOne(15000) ? 0 : 3;
+                }
+                finally { FreeLibrary(module); }
+            }
+        }
+
+        private static void AssertSharingViolation(Action action)
+        {
+            try { action(); }
+            catch (IOException ex)
+            {
+                AssertEqual(32, ex.HResult & 0xffff, "Expected ERROR_SHARING_VIOLATION");
+                return;
+            }
+            throw new Exception("Expected Windows to deny the conflicting operation");
+        }
+
+        private static void TestWinTrustHandleLifetime()
+        {
+            string temp = Path.Combine(Path.GetTempPath(), "trust-" + Guid.NewGuid().ToString("N") + ".exe");
+            try
+            {
+                foreach (string mode in new[] { "signed", "unsigned", "exception" })
+                {
+                    if (mode == "unsigned") File.WriteAllBytes(temp, BuildMinimalPe64Stub());
+                    else File.Copy(typeof(object).Assembly.Location, temp, true);
+                    using (var file = File.OpenRead(temp))
+                    using (var observed = new Microsoft.Win32.SafeHandles.SafeFileHandle(file.SafeFileHandle.DangerousGetHandle(), false))
+                    {
+                        bool heldAtClose = false, disposed = false;
+                        FpsUnlockerEngine.WinTrustAuthenticodeVerifier.OnAfterClearLastErrorBeforeWinVerifyTrustForTest = delegate
+                        {
+                            var thread = new Thread(file.Dispose);
+                            thread.Start();
+                            disposed = thread.Join(3000);
+                        };
+                        FpsUnlockerEngine.WinTrustAuthenticodeVerifier.OnAfterWinVerifyTrustForTest = delegate
+                        {
+                            if (mode == "exception") throw new IOException("injected after verification");
+                        };
+                        FpsUnlockerEngine.WinTrustAuthenticodeVerifier.AfterWinTrustStateClosedForTest = delegate
+                        {
+                            NativeMethods.FileInformation info;
+                            heldAtClose = NativeMethods.GetFileInformationByHandle(observed, out info);
+                        };
+                        int hr, gle; string cn, subject;
+                        bool ok = FpsUnlockerEngine.WinTrustAuthenticodeVerifier.VerifyOpenFile(temp, file,
+                            out hr, out gle, out cn, out subject);
+                        Assert(disposed && heldAtClose, "Original native handle must survive concurrent Dispose through state close: " + mode);
+                        AssertEqual(mode != "exception", ok, "Verifier exception propagation: " + mode);
+                        if (mode == "unsigned") AssertEqual(NativeMethods.TRUST_E_NOSIGNATURE, hr, "Unsigned classification preserved");
+                        if (mode == "signed") AssertEqual(0, hr, "Signed validation succeeds");
+                        using (File.Open(temp, FileMode.Open, FileAccess.Write, FileShare.None)) { }
+                    }
+                }
+            }
+            finally
+            {
+                FpsUnlockerEngine.WinTrustAuthenticodeVerifier.OnAfterClearLastErrorBeforeWinVerifyTrustForTest = null;
+                FpsUnlockerEngine.WinTrustAuthenticodeVerifier.OnAfterWinVerifyTrustForTest = null;
+                FpsUnlockerEngine.WinTrustAuthenticodeVerifier.AfterWinTrustStateClosedForTest = null;
+                File.Delete(temp);
+            }
+        }
+
+        private static void TestUnusableAlias()
+        {
+            string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            string dir = @"\\?\" + root;
+            while (dir.Length < 650) dir = Path.Combine(dir, "abcdefgh");
+            Directory.CreateDirectory(dir);
+            try
+            {
+                string exe = Path.Combine(dir, "Game.exe"), dll = Path.Combine(dir, "UnityPlayer.dll");
+                File.WriteAllBytes(exe, new byte[1]);
+                File.WriteAllBytes(dll, new byte[1]);
+                using (var pair = LaunchFiles.Open(exe, dll))
+                {
+                    bool refused = false;
+                    try { pair.GetLaunchPath(); }
+                    catch (IOException ex)
+                    {
+                        Assert(ex.Message.Contains("短路径"), "Specific launch conversion error: " + ex.Message);
+                        Console.WriteLine("Pre-create refusal: " + ex.Message);
+                        refused = true;
+                    }
+                    Assert(refused, "Unusable EXE alias must be rejected before launch");
+                }
+            }
+            finally { Directory.Delete(@"\\?\" + root, true); }
+        }
+
+        private static void TestInvalidEdit()
+        {
+            var config = new AppConfig();
+            string saved = @"C:\games\PetitPlanet.exe";
+            config.GamePath = saved;
+            string input = @"\\server\other\PetitPlanet.exe";
+            Assert(!config.TryApplyEditedGamePath(input) && config.GamePath == saved, "Invalid edit preserves saved selection");
+            string missing = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"), "PetitPlanet.exe");
+            Assert(!config.TryApplyEditedGamePath(missing) && config.GamePath == saved, "Missing EXE preserves saved selection");
+            string canonical, error;
+            Assert(!FpsUnlockerEngine.ValidateGameExecutablePath(input, out canonical, out error) && canonical == null,
+                "The same edit has no launch authorization");
+        }
+
+        private static void TestProtectedLoader(bool extended)
+        {
+            string root = Path.Combine(Path.GetTempPath(), "pp_loader_" + Guid.NewGuid().ToString("N"));
+            string dir = root;
+            if (extended)
+            {
+                while (dir.Length < 270) dir = Path.Combine(dir, "长路径 abcdefghijklmnop");
+                dir = @"\\?\" + dir;
+            }
+            string signal = "pp_loader_" + Guid.NewGuid().ToString("N");
+            string exe = Path.Combine(dir, "IdentityProbe.exe"), dll = Path.Combine(dir, "UnityPlayer.dll");
+            var backend = FpsUnlockerEngine.Win32ProcessBackend.Instance;
+            Directory.CreateDirectory(dir);
+            try
+            {
+                PrepareProbe(exe);
+                File.Copy(Path.Combine(Environment.SystemDirectory, "version.dll"), dll);
+                string other = Path.Combine(dir, "other");
+                Directory.CreateDirectory(other);
+                File.Copy(exe, Path.Combine(other, "IdentityProbe.exe"));
+                File.Copy(dll, Path.Combine(other, "UnityPlayer.dll"));
+                using (var files = LaunchFiles.Open(exe, dll))
+                using (var different = LaunchFiles.Open(Path.Combine(other, "IdentityProbe.exe"), Path.Combine(other, "UnityPlayer.dll")))
+                using (var ready = new EventWaitHandle(false, EventResetMode.ManualReset, signal))
+                using (var done = new EventWaitHandle(false, EventResetMode.ManualReset, signal + "_done"))
+                {
+                    using (var rename = NativeMethods.CreateFileW(dir, 0x10000, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero))
+                    {
+                        int renameError = Marshal.GetLastWin32Error();
+                        Assert(rename.IsInvalid && renameError == 32, "Protected directory must deny DELETE access: " + renameError);
+                    }
+                    foreach (string path in new string[] { exe, dll })
+                    {
+                        AssertSharingViolation(delegate { using (File.Open(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite)) { } });
+                        AssertSharingViolation(delegate { File.Move(path, path + ".moved"); });
+                        AssertSharingViolation(delegate { File.Delete(path); });
+                    }
+                    IntPtr process;
+                    uint pid;
+                    DateTime? start;
+                    int timeErr, winErr;
+                    string error;
+                    Console.WriteLine("Loader probe: inputLength={0}, extended={1}", exe.Length, extended);
+                    string loaderDll = Path.Combine(files.GetWorkingDirectory(), "UnityPlayer.dll");
+                    string cmd = "\"" + files.GetLaunchPath() + "\" " + ProbeArgs("--module-probe",loaderDll,signal,signal+"_done");
+                    Console.WriteLine("Launch path resolved; length={0}", files.GetLaunchPath().Length);
+                    Assert(backend.CreateProcess(files.GetLaunchPath(), cmd, files.GetWorkingDirectory(), out process, out pid, out start, out timeErr,
+                        out winErr, out error), "CreateProcessW under both locks: " + error);
+                    try
+                    {
+                        Assert(ready.WaitOne(8000), "Controlled child must actually load the DLL");
+                        var query = backend.QueryModule(process, pid, "UnityPlayer.dll");
+                        Assert(query.State == ModuleState.Found, "Locate the loaded test DLL: " + query.State);
+                        IntPtr module = query.Base;
+                        Assert(query.Size > 0, "Valid loaded size");
+                        bool exeMatch = files.MatchesProcess(process);
+                        bool dllMatch = files.MatchesModule(process, module);
+                        Console.WriteLine("CreateProcessW succeeded; DLL loaded; EXE image checks={0}; DLL image checks={1}",
+                            exeMatch ? "verified" : "unproven", dllMatch ? "verified" : "unproven");
+                        Assert(!different.MatchesProcess(process) && !different.MatchesModule(process, module),
+                            "Byte-identical copies elsewhere must not vouch for the loaded images");
+                        Assert(start.HasValue && exeMatch, "Check actual child image under lock");
+                        Assert(dllMatch, "Check actual mapped DLL under lock");
+                    }
+                    finally
+                    {
+                        done.Set();
+                        uint wait = NativeMethods.WaitForSingleObject(process, 5000);
+                        backend.CloseProcessHandle(process);
+                        AssertEqual(NativeMethods.WAIT_OBJECT_0, wait, "Controlled child must exit");
+                    }
+                }
+                using (File.Open(dll, FileMode.Open, FileAccess.Write, FileShare.None)) { }
+            }
+            finally { Directory.Delete(extended ? @"\\?\" + root : root, true); }
+        }
+
+        private static void TestConfirmationReplacement()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "pp_consent_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                string exe = Path.Combine(dir, "PetitPlanet.exe"), dll = Path.Combine(dir, "UnityPlayer.dll");
+                File.WriteAllBytes(exe, BuildMinimalPe64Stub());
+                File.WriteAllBytes(dll, BuildSyntheticPe(true, 1, 0x2010U, 0x400U, 0x400U, -1, 0, false));
+                var backend = new FakeProcessBackend { UseRealLaunchValidation = true };
+                using (var engine = new FpsUnlockerEngine(backend))
+                {
+                    bool prompt;
+                    string error;
+                    Assert(!engine.StartGameAndUnlock(exe, "", false, out prompt, out error) && prompt, "Unsigned pair prompts: " + error);
+                    Assert(error.Split(new string[] { "SHA-256=" }, StringSplitOptions.None).Length == 3 &&
+                        error.Split(new string[] { "CN=" }, StringSplitOptions.None).Length == 3, "Both identities displayed");
+                    string replacement = dll + ".new";
+                    File.Copy(dll, replacement);
+                    File.Move(dll, dll + ".old");
+                    File.Move(replacement, dll);
+                    Assert(!engine.StartGameAndUnlock(exe, "", true, out prompt, out error) && !prompt &&
+                        error.Contains("变化"), "Even byte-identical replacement invalidates approval: " + error);
+                    AssertEqual(0, backend.CreateProcessCallCount, "Replacement must prevent process creation");
+                    Assert(!engine.StartGameAndUnlock(exe, "", true, out prompt, out error) && prompt, "Approval is single-use");
+                    engine.CancelConfirmation();
+                    Assert(!engine.StartGameAndUnlock(exe, "", true, out prompt, out error) && prompt, "Canceled confirmation expires");
+                    Assert(engine.StartGameAndUnlock(exe, "", true, out prompt, out error), "Unchanged confirmed pair proceeds: " + error);
+                    Assert(WaitUntil(() => engine.CanRetryMonitoring && engine.State == EngineState.MonitoringError, 3000),
+                        "Unproven image identity stops the worker");
+                    Assert(!engine.StartGameAndUnlock(exe, "", true, out prompt, out error), "Reject duplicate launch while tracked");
+                    Assert(engine.RetryMonitoring(out error), "Retry uses the retained mock process: " + error);
+                    Assert(WaitUntil(() => engine.CanRetryMonitoring && engine.State == EngineState.MonitoringError, 3000),
+                        "Retry still requires image identity");
+                    AssertEqual(0, backend.ReadCallCount, "Unproven identity prevents reads");
+                    AssertEqual(0, backend.WriteCallCount, "Unproven identity prevents writes");
+                    AssertEqual(1, backend.CreateProcessCallCount, "Exactly one mock launch");
+                }
+            }
+            finally { TryDeleteDirectory(dir); }
+        }
+
+        private static void TestFreshLaunchScan()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "pp_scan_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                string exe = Path.Combine(dir, "PetitPlanet.exe"), dll = Path.Combine(dir, "UnityPlayer.dll");
+                File.WriteAllBytes(exe, BuildMinimalPe64Stub());
+                File.WriteAllBytes(dll, BuildSyntheticPe(true, 1, 0x2010U, 0x400U, 0x400U, -1, 0, false));
+                DateTime stamp = File.GetLastWriteTimeUtc(dll);
+                long length = new FileInfo(dll).Length;
+                uint rva, size;
+                string version, error, canonical, gameDir;
+                bool verified, prompt;
+                Assert(FpsUnlockerEngine.ResolveFpsRva(dll, out rva, out size, out version, out verified, out error) &&
+                    rva == 0x2010U, "Read preview before changing the DLL");
+                var verifier = new FakeAuthenticodeVerifier();
+                var valid = new FakeAuthenticodeVerifier.Entry { TrustHResult = 0, SignerCommonName = "miHoYo Co.,Ltd." };
+                verifier.Set("PetitPlanet.exe", valid);
+                verifier.Set("UnityPlayer.dll", valid);
+                foreach (int count in new int[] { 1, 0, 2 })
+                {
+                    File.WriteAllBytes(dll, BuildSyntheticPe(true, count, 0x2020U, 0x400U, 0x400U, -1, 0, false));
+                    File.SetLastWriteTimeUtc(dll, stamp);
+                    AssertEqual(stamp, File.GetLastWriteTimeUtc(dll), "Preview timestamp retained");
+                    AssertEqual(length, new FileInfo(dll).Length, "Preview length retained");
+                    LaunchFiles files;
+                    bool ok = FpsUnlockerEngine.ValidateProtectedTarget(exe, null, out files, out canonical, out gameDir,
+                        out rva, out size, out version, out verified, out prompt, out error, verifier);
+                    using (files)
+                    {
+                        AssertEqual(count == 1, ok, "Fresh unique match required: " + error);
+                        AssertEqual(count == 1 ? 0x2020U : 0U, rva, "No stale RVA");
+                        if (!ok) AssertEqual(0U, size, "No stale SizeOfImage");
+                    }
+                }
+            }
+            finally { TryDeleteDirectory(dir); }
+        }
+
+        private static void TestSignedOpenFiles()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "pp_signed_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                string exe = Path.Combine(dir, "PetitPlanet.exe"), dll = Path.Combine(dir, "UnityPlayer.dll");
+                File.Copy(typeof(object).Assembly.Location, exe);
+                File.Copy(exe, dll);
+                using (var files = LaunchFiles.Open(exe, dll))
+                {
+                    int hr, gle;
+                    string cn, subject;
+                    Assert(files.VerifyFile(exe, out hr, out gle, out cn, out subject) && hr == 0 &&
+                        cn.IndexOf("Microsoft", StringComparison.OrdinalIgnoreCase) >= 0, "Bound signer: " + cn + ", HR=" + hr);
+                    Assert(files.VerifyFile(dll, out hr, out gle, out cn, out subject) && hr == 0,
+                        "Second protected signature under both locks");
+                    AssertSharingViolation(delegate { File.Move(exe, exe + ".moved"); });
+                    AssertSharingViolation(delegate { File.Move(dll, dll + ".moved"); });
+                }
+                // Production trust calls, confirmed files, injected conflicting change between trust and scan.
+                File.WriteAllBytes(exe, BuildMinimalPe64Stub());
+                File.WriteAllBytes(dll, BuildSyntheticPe(true, 1, 0x2010U, 0x400U, 0x400U, -1, 0, false));
+                var backend = new FakeProcessBackend { UseRealLaunchValidation = true };
+                using (var engine = new FpsUnlockerEngine(backend))
+                {
+                    string error;
+                    bool prompt, attempted = false;
+                    Assert(!engine.StartGameAndUnlock(exe, "", false, out prompt, out error) && prompt, "Initial prompt");
+                    backend.OnBeforeResolveFpsRva = delegate(string path) { attempted = true; File.Move(path, path + ".new"); };
+                    Assert(!engine.StartGameAndUnlock(exe, "", true, out prompt, out error) && !prompt && attempted,
+                        "Conflicting replacement before scan must abort the attempt");
+                    AssertEqual(0, backend.CreateProcessCallCount, "No process created after conflict");
+                }
+                using (File.Open(exe, FileMode.Open, FileAccess.Write, FileShare.None)) { }
+                using (File.Open(dll, FileMode.Open, FileAccess.Write, FileShare.None)) { }
+            }
+            finally { TryDeleteDirectory(dir); }
+        }
+
+        private static void TestGamePathSelection()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "pp_path_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                var cfg = new AppConfig();
+                string selected, error;
+                foreach (string bad in new string[] { @"\\server\share\PetitPlanet.exe", @"\\?\UNC\server\share\PetitPlanet.exe",
+                    @"\\.\C:\example\PetitPlanet.exe", @"\\?\GLOBALROOT\Device\example\PetitPlanet.exe",
+                    @"C:relative\PetitPlanet.exe", @"C:\NUL\PetitPlanet.exe", @"C:\data:stream\PetitPlanet.exe",
+                    @"C:\Games\Other.exe", "C:\\Games\\PetitPlanet.exe\r" })
+                {
+                    cfg.GamePath = @"D:\游戏 安装\PetitPlanet.exe";
+                    Assert(!cfg.SetGamePath(bad) && cfg.GamePath == string.Empty, "Invalid selection clears old path");
+                    Assert(!FpsUnlockerEngine.TryNormalizeGamePath(bad, out selected, out error) && selected == null,
+                        "Reject before any file probe");
+                }
+                string ini = Path.Combine(dir, "config.ini");
+                File.WriteAllText(ini, "GamePath=C:\\Games\\PetitPlanet.exe\nGamePath=\\\\server\\share\\PetitPlanet.exe\nTargetFps=90");
+                cfg = AppConfig.Load(ini, out error);
+                Assert(cfg.GamePath == string.Empty && cfg.TargetFps == 90 && !string.IsNullOrEmpty(error), "Loaded invalid path clears previous key");
+                string deep = dir;
+                while (deep.Length < 270) deep = Path.Combine(deep, "中文 路径 abcdefghijklmnop");
+                deep = @"\\?\" + deep;
+                Directory.CreateDirectory(deep);
+                string exe = Path.Combine(deep, "PetitPlanet.exe");
+                File.WriteAllBytes(exe, BuildMinimalPe64Stub());
+                Assert(FpsUnlockerEngine.ValidateGameExecutablePath(exe, out selected, out error) && File.Exists(selected),
+                    "Real extended local path over MAX_PATH: " + error);
+                Assert(cfg.SetGamePath(exe) && cfg.GamePath == selected, "Configuration preserves local long path");
+            }
+            finally { Directory.Delete(@"\\?\" + dir, true); }
+        }
+
+        private static void TestDuplicateBeforeTrust()
+        {
+            var backend = new FakeProcessBackend { UseRealLaunchValidation = true,
+                AlreadyRunningResult = RunningInstanceCheckResult.AlreadyRunning, AlreadyRunningReason = "already running" };
+            using (var engine = new FpsUnlockerEngine(backend))
+            {
+                string error;
+                Assert(!engine.StartGameAndUnlock(@"C:\Fake\PetitPlanet.exe", "", out error) && error == "already running",
+                    "Duplicate check must run before expensive validation");
+                AssertEqual(0, backend.ValidateCallCount, "No signature verification");
+                AssertEqual(0, backend.CreateProcessCallCount, "No duplicate process");
+            }
+            string dir = Path.Combine(Path.GetTempPath(), "pp_duplicate_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string other = Path.Combine(dir, "other");
+                Directory.CreateDirectory(other);
+                string exe = Path.Combine(dir, "PetitPlanet.exe"), second = Path.Combine(other, "PetitPlanet.exe");
+                File.WriteAllBytes(exe, new byte[1]);
+                File.Copy(exe, second);
+                Assert(FpsUnlockerEngine.Win32ProcessBackend.SameExecutable(exe, exe), "Same file matches");
+                Assert(!FpsUnlockerEngine.Win32ProcessBackend.SameExecutable(exe, second), "Same name and bytes elsewhere must not match");
+            }
+            finally { TryDeleteDirectory(dir); }
+        }
+
+        private static void TestRetryMonitoring()
+        {
+            var backend = new FakeProcessBackend { ReadSucceeds = false, ReadWin32Error = 299 };
+            using (var engine = new FpsUnlockerEngine(backend))
+            {
+                engine.MaxConsecutiveReadErrors = 1;
+                engine.FpsPollIntervalMs = 5;
+                string error;
+                Assert(engine.StartGameAndUnlock(@"C:\Fake\PetitPlanet.exe", "", out error), "Start monitoring");
+                Assert(WaitUntil(() => engine.State == EngineState.MonitoringError, 3000), "Reach monitoring error");
+                IntPtr original = backend.LastCreatedHandle;
+                Assert(engine.CanRetryMonitoring && !backend.IsHandleClosed(original), "Original handle available");
+                engine.BeforeSessionStartForTest = delegate { throw new IOException("controlled initialization failure"); };
+                Assert(!engine.RetryMonitoring(out error) && engine.CanRetryMonitoring && !backend.IsHandleClosed(original),
+                    "Failed retry must retain original process ownership");
+                engine.BeforeSessionStartForTest = null;
+                backend.ReadSucceeds = true;
+                Assert(engine.RetryMonitoring(out error), "Retry the tracked game: " + error);
+                Assert(WaitUntil(() => backend.WriteCallCount > 0, 3000), "New session resumes simulated FPS update");
+                Assert(!engine.RetryMonitoring(out error), "No concurrent second monitor");
+                AssertEqual(1, backend.CreateProcessCallCount, "A retry never calls CreateProcess");
+                AssertEqual(original, backend.LastWriteHandle, "Resumed worker uses original handle");
+                backend.ProcessExited = true;
+                Assert(WaitUntil(() => engine.State == EngineState.GameExited, 3000), "Retry still detects exit");
+                Assert(!engine.RetryMonitoring(out error), "No retry after exit");
+            }
+        }
+
+        private static void TestTrackedWaitLifetime()
+        {
+            var backend = new FakeProcessBackend { ReadSucceeds = false, ReadWin32Error = 299 };
+            using (var engine = new FpsUnlockerEngine(backend))
+            using (var entered = new ManualResetEvent(false))
+            using (var release = new ManualResetEvent(false))
+            using (var disposing = new ManualResetEvent(false))
+            {
+                engine.MaxConsecutiveReadErrors = 1;
+                string error;
+                int exits = 0;
+                engine.GameExited += delegate { Interlocked.Increment(ref exits); };
+                Assert(engine.StartGameAndUnlock(@"C:\Fake\PetitPlanet.exe", "", out error), "Start tracked process");
+                Assert(WaitUntil(() => engine.CanRetryMonitoring, 3000), "Worker handed off its handle");
+                IntPtr original = backend.LastCreatedHandle;
+                bool touchedClosed = false, reportedExit = true;
+                backend.CheckProcessStatusFunc = delegate(IntPtr handle)
+                {
+                    entered.Set();
+                    release.WaitOne(3000);
+                    touchedClosed = backend.IsHandleClosed(handle);
+                    return ProcessCheckStatus.Running;
+                };
+                var poll = new Thread(() => { reportedExit = engine.CheckTrackedProcessExited(); });
+                var close = new Thread(() => { disposing.Set(); engine.Dispose(); });
+                poll.Start();
+                Assert(entered.WaitOne(2000), "Entered tracked wait");
+                close.Start();
+                try
+                {
+                    Assert(disposing.WaitOne(2000) && !close.Join(100), "Dispose must wait for the in-flight handle check");
+                    Assert(!backend.IsHandleClosed(original), "Original handle stays valid during wait");
+                }
+                finally { release.Set(); poll.Join(3000); close.Join(3000); }
+                Assert(!poll.IsAlive && !close.IsAlive && !touchedClosed && !reportedExit && exits == 0,
+                    "No use after close, deadlock or false GameExited");
+                AssertEqual(1, backend.CloseCallCount, "Exactly one process close");
+            }
+        }
+
+        private static void TestRedactionDiagnosticSuffix()
+        {
+            string input = @"读取 D:\Games\Private Path\data.bin Win32=5/0x5 后续说明";
+            string redacted = DiagLogger.RedactSensitivePaths(input);
+            AssertEqual(@"读取 <local-path>\data.bin Win32=5/0x5 后续说明", redacted, "Preserve filename and complete Win32 suffix");
+            AssertEqual(@"<local-path>\data.bin Win32=5/0x5", DiagLogger.RedactSensitivePaths(
+                @"\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\Private\data.bin Win32=5/0x5"), "Physical volume path");
+            AssertEqual(@"<local-path>\data.bin", DiagLogger.RedactSensitivePaths(
+                @"D:\Private\Win32=5\Secret\data.bin"), "A directory containing Win32= is still redacted");
+            AssertEqual("Win32=5/0x5", DiagLogger.RedactSensitivePaths("Win32=5/0x5"), "Standalone error code");
         }
 
         private static void RunTest(string name, Action test)
@@ -116,7 +1207,7 @@ namespace PetitPlanetFpsUnlocker.Tests
             catch (Exception ex)
             {
                 _failed++;
-                Console.WriteLine("[FAIL] " + name + " -> " + ex.Message);
+                Console.WriteLine("[FAIL] " + name + " -> " + ex);
             }
         }
 
@@ -286,27 +1377,30 @@ namespace PetitPlanetFpsUnlocker.Tests
 
         private static void TestFpsBounds()
         {
+            foreach (int value in new[] { 1, 30, 60, 90, 120, 144, 165, 240, 360, 480, 600, 999, 1000 })
+                Assert(AppConfig.IsValidFps(value) && AppConfig.ClampFps(value) == value, "Valid FPS: " + value);
+            Assert(!AppConfig.IsValidFps(1001) && !AppConfig.IsValidFps(int.MaxValue), "Reject upper overflow");
             Assert(AppConfig.IsValidFps(30), "30 FPS should be valid");
             Assert(AppConfig.IsValidFps(120), "120 FPS should be valid");
             Assert(AppConfig.IsValidFps(360), "360 FPS should be valid");
-            Assert(!AppConfig.IsValidFps(29), "29 FPS should be invalid");
+            Assert(AppConfig.IsValidFps(29), "29 FPS now supported");
             Assert(!AppConfig.IsValidFps(0), "0 FPS should be invalid");
             Assert(!AppConfig.IsValidFps(-1), "-1 FPS should be invalid");
-            Assert(!AppConfig.IsValidFps(361), "361 FPS should be invalid");
+            Assert(AppConfig.IsValidFps(361), "361 FPS now supported");
             Assert(!AppConfig.IsValidFps(9999), "9999 FPS should be invalid");
 
-            AssertEqual(30, AppConfig.ClampFps(-100), "Clamp low");
-            AssertEqual(30, AppConfig.ClampFps(29), "Clamp boundary low");
+            AssertEqual(1, AppConfig.ClampFps(-100), "Clamp low");
+            AssertEqual(29, AppConfig.ClampFps(29), "Clamp boundary low");
             AssertEqual(144, AppConfig.ClampFps(144), "Clamp in range");
-            AssertEqual(360, AppConfig.ClampFps(361), "Clamp boundary high");
-            AssertEqual(360, AppConfig.ClampFps(9999), "Clamp high");
+            AssertEqual(361, AppConfig.ClampFps(361), "Clamp boundary high");
+            AssertEqual(1000, AppConfig.ClampFps(9999), "Clamp high");
 
             using (var engine = new FpsUnlockerEngine())
             {
-                engine.TargetFps = 10;
-                AssertEqual(30, engine.TargetFps, "Engine clamps below MinFps");
-                engine.TargetFps = 1000;
-                AssertEqual(360, engine.TargetFps, "Engine clamps above MaxFps");
+                engine.TargetFps = 0;
+                AssertEqual(1, engine.TargetFps, "Engine clamps below MinFps");
+                engine.TargetFps = 1001;
+                AssertEqual(1000, engine.TargetFps, "Engine clamps above MaxFps");
             }
         }
 
@@ -585,7 +1679,7 @@ namespace PetitPlanetFpsUnlocker.Tests
                 var cfg = new AppConfig
                 {
                     GamePath = "C:\\Games\\PetitPlanet.exe\r\nTargetFps=999",
-                    TargetFps = 999,
+                    TargetFps = 1001,
                     LaunchArgs = "-arg1\n-arg2"
                 };
 
@@ -937,6 +2031,7 @@ namespace PetitPlanetFpsUnlocker.Tests
             public volatile bool ProcessExited = false;
             public volatile bool ReadSucceeds = true;
             public volatile bool WriteSucceeds = true;
+            public bool IgnoreWrite;
             public int ReadWin32Error = 5;
             public int WriteWin32Error = 5;
             public int CurrentMemoryFps = -1;
@@ -945,7 +2040,8 @@ namespace PetitPlanetFpsUnlocker.Tests
             public ManualResetEvent ReadEnteredSignal = null;
             public int ReadCallCount;
             public int WriteCallCount;
-            public int CreateProcessCallCount;
+            public int CreateProcessCallCount, ValidateCallCount, CloseCallCount;
+            public IntPtr LastWriteHandle;
             public int LastWrittenFps;
             public IntPtr LastCreatedHandle = IntPtr.Zero;
 
@@ -957,6 +2053,7 @@ namespace PetitPlanetFpsUnlocker.Tests
             public IBinaryContentInspector ContentInspector = null;
             public Action<string> OnBeforeResolveFpsRva = null;
             public Action<string> OnCreateProcessCallback = null;
+            public Action OnValidate;
 
             public uint LastCheckedPid;
             public DateTime? LastCheckedStartTimeUtc;
@@ -968,7 +2065,8 @@ namespace PetitPlanetFpsUnlocker.Tests
 
             public bool ValidateLaunchTarget(
                 string rawGameExePath,
-                bool userConfirmedUnverified,
+                string approvedIdentity,
+                out LaunchFiles files,
                 out string canonicalExePath,
                 out string gameDir,
                 out uint fpsRva,
@@ -978,48 +2076,14 @@ namespace PetitPlanetFpsUnlocker.Tests
                 out bool requiresConfirmation,
                 out string error)
             {
+                Interlocked.Increment(ref ValidateCallCount);
+                if (OnValidate != null) OnValidate();
+                files = null;
                 if (UseRealLaunchValidation)
-                {
-                    canonicalExePath = null;
-                    gameDir = null;
-                    fpsRva = 0;
-                    expectedImageSize = 0;
-                    unityVersion = string.Empty;
-                    isVerifiedUnityVersion = false;
-                    requiresConfirmation = false;
-                    error = null;
-
-                    string canonicalDllPath;
-                    TargetIdentityInfo exeInfo;
-                    TargetIdentityInfo dllInfo;
-                    if (!FpsUnlockerEngine.VerifyLaunchBinariesInternal(
-                        rawGameExePath,
-                        userConfirmedUnverified,
-                        AuthenticodeVerifier,
-                        ContentInspector,
-                        out canonicalExePath,
-                        out canonicalDllPath,
-                        out exeInfo,
-                        out dllInfo,
-                        out requiresConfirmation,
-                        out error))
-                    {
-                        return false;
-                    }
-
-                    gameDir = Path.GetDirectoryName(canonicalExePath);
-                    Action<string> beforeResolve = OnBeforeResolveFpsRva;
-                    if (beforeResolve != null)
-                        beforeResolve(canonicalDllPath);
-
-                    return FpsUnlockerEngine.ResolveFpsRva(
-                        canonicalDllPath,
-                        out fpsRva,
-                        out expectedImageSize,
-                        out unityVersion,
-                        out isVerifiedUnityVersion,
-                        out error);
-                }
+                    return FpsUnlockerEngine.ValidateProtectedTarget(rawGameExePath, approvedIdentity, out files,
+                        out canonicalExePath, out gameDir, out fpsRva, out expectedImageSize, out unityVersion,
+                        out isVerifiedUnityVersion, out requiresConfirmation, out error, AuthenticodeVerifier,
+                        ContentInspector, OnBeforeResolveFpsRva);
 
                 canonicalExePath = string.IsNullOrEmpty(rawGameExePath)
                     ? @"C:\FakeGame\PetitPlanet.exe"
@@ -1085,23 +2149,13 @@ namespace PetitPlanetFpsUnlocker.Tests
                 return ProcessExited ? ProcessCheckStatus.Exited : ProcessCheckStatus.Running;
             }
 
-            public bool TryGetModuleInfo(
-                IntPtr processHandle,
-                uint processId,
-                string moduleName,
-                out IntPtr moduleBase,
-                out uint moduleSize)
+            public Func<ModuleResult> QueryOverride { get; set; }
+            public ModuleResult QueryModule(IntPtr processHandle, uint processId, string moduleName)
             {
-                if (!ModuleLoaded)
-                {
-                    moduleBase = IntPtr.Zero;
-                    moduleSize = 0;
-                    return false;
-                }
-
-                moduleBase = ModuleBase;
-                moduleSize = ModuleSize;
-                return true;
+                var query = QueryOverride;
+                if (query != null) return query();
+                return ModuleLoaded ? ModuleResult.Found(ModuleBase, ModuleSize, "Fake") :
+                    ModuleResult.Fail(ModuleState.Absent, "Fake");
             }
 
             public bool ReadMemory(
@@ -1148,6 +2202,7 @@ namespace PetitPlanetFpsUnlocker.Tests
                 out int bytesWritten,
                 out int win32Error)
             {
+                LastWriteHandle = processHandle;
                 Interlocked.Increment(ref WriteCallCount);
                 if (!WriteSucceeds)
                 {
@@ -1157,7 +2212,7 @@ namespace PetitPlanetFpsUnlocker.Tests
                 }
 
                 int val = BitConverter.ToInt32(buffer, 0);
-                CurrentMemoryFps = val;
+                if (!IgnoreWrite) CurrentMemoryFps = val;
                 LastWrittenFps = val;
                 bytesWritten = 4;
                 win32Error = 0;
@@ -1168,6 +2223,7 @@ namespace PetitPlanetFpsUnlocker.Tests
             {
                 lock (_sync)
                 {
+                    Interlocked.Increment(ref CloseCallCount);
                     _closedHandles[processHandle] = true;
                 }
             }
@@ -1222,6 +2278,8 @@ namespace PetitPlanetFpsUnlocker.Tests
                     Assert(WaitUntil(() => !engine.IsRunning && engine.State == EngineState.MonitoringError, 3000),
                         "Engine must reach MonitoringError on read errors");
 
+                    AssertEqual(1, backend.ReadCallCount, "Access denied stops on first read");
+                    Assert(!engine.CanRetryMonitoring && backend.WriteCallCount == 0, "Read denial cannot be retried");
                     AssertEqual(0, gameExitedCount, "GameExited must NOT fire on read failure while alive");
                     AssertEqual(EngineState.MonitoringError, engine.State, "State must be MonitoringError");
                     Assert(!engine.IsInitialized, "IsInitialized must be false");
@@ -1245,7 +2303,6 @@ namespace PetitPlanetFpsUnlocker.Tests
                 using (var engine = new FpsUnlockerEngine(backend))
                 {
                     engine.FpsPollIntervalMs = 5;
-                    engine.MaxConsecutiveWriteErrors = 3;
 
                     int gameExitedCount = 0;
                     engine.GameExited += () => Interlocked.Increment(ref gameExitedCount);
@@ -1254,6 +2311,7 @@ namespace PetitPlanetFpsUnlocker.Tests
                     Assert(engine.StartGameAndUnlock(@"C:\FakeGame\PetitPlanet.exe", "", out err), "Start should succeed: " + err);
                     Assert(WaitUntil(() => !engine.IsRunning && engine.State == EngineState.MonitoringError, 3000),
                         "Engine must reach MonitoringError on write errors");
+                    AssertEqual(1, backend.WriteCallCount, "Stop immediately after a failed write");
                     AssertEqual(0, gameExitedCount, "GameExited must NOT fire on write failure while alive");
                     AssertEqual(EngineState.MonitoringError, engine.State, "State must be MonitoringError");
                 }
@@ -1402,8 +2460,19 @@ namespace PetitPlanetFpsUnlocker.Tests
                     AssertEqual(EngineState.MonitoringError, engine.State, "State remains MonitoringError");
                     AssertEqual(0, gameExitedCount, "GameExited still 0");
 
-                    // Simulate PID exit or StartTimeUtc mismatch (PID reuse) -> transitions to GameExited once
+                    // PID reuse by itself cannot turn a failed wait into an exit notification.
                     backend.IsProcessExitedByPidFunc = (pid, st) => true;
+                    Assert(!engine.CheckTrackedProcessExited() && gameExitedCount == 0 && !engine.CloseAfterExit,
+                        "Require a signal from the original process even if PID lookup suggests exit");
+                    backend.CheckProcessStatusWin32Error = 5;
+                    int queries = backend.CheckProcessStatusByPidCallCount;
+                    Assert(!engine.CheckTrackedProcessExited() && backend.CheckProcessStatusByPidCallCount == queries,
+                        "No PID lookup after denied wait");
+                    backend.CheckProcessStatusWin32Error = 6;
+                    backend.IsProcessExitedByPidFunc = (pid, st) => {
+                        backend.CheckProcessStatusFunc = h => ProcessCheckStatus.Exited;
+                        return true;
+                    };
                     Assert(engine.CheckTrackedProcessExited(), "Should return true on confirmed exit / StartTimeUtc mismatch");
                     AssertEqual(EngineState.GameExited, engine.State, "State transitions to GameExited");
                     AssertEqual(1, gameExitedCount, "GameExited fires once");
@@ -2614,6 +3683,8 @@ namespace PetitPlanetFpsUnlocker.Tests
                     {
                         bool reqConfirm;
                         string err;
+                        Assert(!engine.StartGameAndUnlock(badExe, "", false, out reqConfirm, out err) && reqConfirm,
+                            "Prompt before retrying the invalid initial value");
                         Assert(!engine.StartGameAndUnlock(badExe, "", true, out reqConfirm, out err),
                             "User confirmation must NOT bypass PE initial value != -1 check");
                         Assert(!reqConfirm, "PE validation error must not loop confirmation");
@@ -3507,6 +4578,9 @@ namespace PetitPlanetFpsUnlocker.Tests
                     {
                         bool reqConfirm;
                         string err;
+                        Assert(!engine.StartGameAndUnlock(exePath, "", false, out reqConfirm, out err) && reqConfirm,
+                            "Subcase E requires the initial prompt before confirmation");
+                        callLog.Clear();
                         Assert(!engine.StartGameAndUnlock(exePath, "", true, out reqConfirm, out err),
                             "Subcase E must reject bad EXE PE64 even after user confirmation");
                         Assert(!reqConfirm, "PE failure must not ask for confirmation");

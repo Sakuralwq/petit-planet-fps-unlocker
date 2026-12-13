@@ -11,6 +11,8 @@ namespace PetitPlanetFpsUnlocker
         [STAThread]
         private static void Main()
         {
+            AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling", false);
+            AppContext.SetSwitch("Switch.System.IO.BlockLongPaths", false);
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
             Application.ThreadException += OnThreadException;
             AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
@@ -41,7 +43,7 @@ namespace PetitPlanetFpsUnlocker
             DiagLogger.LogException("App", "UI ThreadException", e.Exception);
             string msg = e.Exception != null ? e.Exception.Message : "未知错误";
             MessageBox.Show(
-                "程序发生未预期异常：" + msg,
+                "程序发生未预期异常：" + DiagLogger.RedactSensitivePaths(msg),
                 "错误",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
@@ -53,7 +55,7 @@ namespace PetitPlanetFpsUnlocker
             DiagLogger.LogException("App", "AppDomain UnhandledException", ex);
             string msg = ex != null ? ex.Message : "未知错误";
             MessageBox.Show(
-                "程序遇到严重错误即将退出：" + msg,
+                "程序遇到严重错误即将退出：" + DiagLogger.RedactSensitivePaths(msg),
                 "错误",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);

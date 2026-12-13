@@ -10,8 +10,8 @@ namespace PetitPlanetFpsUnlocker
     /// </summary>
     public sealed class AppConfig
     {
-        public const int MinFps = 30;
-        public const int MaxFps = 360;
+        public const int MinFps = 1;
+        public const int MaxFps = 1000;
         public const int DefaultFps = 120;
         public const string DefaultGameExeName = "PetitPlanet.exe";
 
@@ -115,12 +115,37 @@ namespace PetitPlanetFpsUnlocker
 
         public string GamePath { get; set; }
         public int TargetFps { get; set; }
+        internal string MonitorId { get; set; }
+        internal WindowMode WindowMode { get; set; }
+        internal int Width { get; set; }
+        internal int Height { get; set; }
+        internal int Refresh { get; set; }
+        internal int Priority { get; set; }
+        internal bool CustomMode { get; set; }
+        internal bool ChangeDesktop { get; set; }
+        internal bool AutoClose { get; set; }
+        internal bool ReduceBackground { get; set; }
+        internal int BackgroundFps { get; set; }
+        internal AppConfig Snapshot() { return (AppConfig)MemberwiseClone(); }
+
+        public bool AutoAttach { get; set; }
         public bool MinimizeOnLaunch { get; set; }
         public bool MinimizeToTrayOnClose { get; set; }
         public string LaunchArgs { get; set; }
 
         public AppConfig()
         {
+            MonitorId = string.Empty;
+            WindowMode = WindowMode.Unchanged;
+            Width = 1920;
+            Height = 1080;
+            Refresh = 60;
+            Priority = 0;
+            CustomMode = false;
+            ChangeDesktop = false;
+            AutoClose = false;
+            ReduceBackground = false;
+            BackgroundFps = 30;
             GamePath = DetectLocalGameExe();
             TargetFps = DefaultFps;
             MinimizeOnLaunch = true;
@@ -179,6 +204,22 @@ namespace PetitPlanetFpsUnlocker
             if (fps > MaxFps)
                 return MaxFps;
             return fps;
+        }
+
+        internal bool TryApplyEditedGamePath(string input)
+        {
+            string normalized, error;
+            if (!FpsUnlockerEngine.ValidateGameExecutablePath(input, out normalized, out error)) return false;
+            GamePath = normalized;
+            return true;
+        }
+
+        internal bool SetGamePath(string input)
+        {
+            string normalized, error;
+            bool valid = FpsUnlockerEngine.TryNormalizeGamePath(input, out normalized, out error);
+            GamePath = valid ? normalized : string.Empty;
+            return valid;
         }
 
         public static bool IsSafePathString(string path)
@@ -300,8 +341,9 @@ namespace PetitPlanetFpsUnlocker
             try
             {
                 string localCandidate = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, DefaultGameExeName);
-                if (File.Exists(localCandidate))
-                    return localCandidate;
+                string canonical, error;
+                if (FpsUnlockerEngine.ValidateGameExecutablePath(localCandidate, out canonical, out error))
+                    return canonical;
             }
             catch (IOException)
             {
@@ -623,6 +665,7 @@ namespace PetitPlanetFpsUnlocker
 
                 if (line.IndexOf('\0') >= 0)
                 {
+                    if (line.StartsWith("GamePath=", StringComparison.Ordinal)) cfg.GamePath = string.Empty;
                     hasInvalidEntries = true;
                     continue;
                 }
@@ -645,9 +688,8 @@ namespace PetitPlanetFpsUnlocker
                             // Keep auto-detected or empty default
                             validKeyCount++;
                         }
-                        else if (IsSafePathString(val))
+                        else if (cfg.SetGamePath(val))
                         {
-                            cfg.GamePath = val;
                             validKeyCount++;
                         }
                         else
@@ -695,6 +737,106 @@ namespace PetitPlanetFpsUnlocker
                         }
                         break;
 
+                    case "MonitorId":
+                        cfg.MonitorId = SanitizeSingleLine(val);
+                        validKeyCount++;
+                        break;
+                    case "WindowMode":
+                        WindowMode parsedWindowMode;
+                        if (Enum.TryParse(val, out parsedWindowMode) && Enum.IsDefined(typeof(WindowMode), parsedWindowMode))
+                        {
+                            cfg.WindowMode = parsedWindowMode;
+                            validKeyCount++;
+                        }
+                        else hasInvalidEntries = true;
+                        break;
+                    case "Width":
+                        int parsedWidth;
+                        if (int.TryParse(val, out parsedWidth) && parsedWidth >= 640 && parsedWidth <= 32768)
+                        {
+                            cfg.Width = parsedWidth;
+                            validKeyCount++;
+                        }
+                        else hasInvalidEntries = true;
+                        break;
+                    case "Height":
+                        int parsedHeight;
+                        if (int.TryParse(val, out parsedHeight) && parsedHeight >= 480 && parsedHeight <= 32768)
+                        {
+                            cfg.Height = parsedHeight;
+                            validKeyCount++;
+                        }
+                        else hasInvalidEntries = true;
+                        break;
+                    case "Refresh":
+                        int parsedRefresh;
+                        if (int.TryParse(val, out parsedRefresh) && parsedRefresh >= 2 && parsedRefresh <= 2000)
+                        {
+                            cfg.Refresh = parsedRefresh;
+                            validKeyCount++;
+                        }
+                        else hasInvalidEntries = true;
+                        break;
+                    case "Priority":
+                        int parsedPriority;
+                        if (int.TryParse(val, out parsedPriority) && parsedPriority >= -1 && parsedPriority <= 1)
+                        {
+                            cfg.Priority = parsedPriority;
+                            validKeyCount++;
+                        }
+                        else hasInvalidEntries = true;
+                        break;
+                    case "CustomMode":
+                        bool parsedCustomMode;
+                        if (bool.TryParse(val, out parsedCustomMode))
+                        {
+                            cfg.CustomMode = parsedCustomMode;
+                            validKeyCount++;
+                        }
+                        else hasInvalidEntries = true;
+                        break;
+                    case "ChangeDesktop":
+                        bool parsedChangeDesktop;
+                        if (bool.TryParse(val, out parsedChangeDesktop))
+                        {
+                            cfg.ChangeDesktop = parsedChangeDesktop;
+                            validKeyCount++;
+                        }
+                        else hasInvalidEntries = true;
+                        break;
+                    case "AutoClose":
+                        bool parsedAutoClose;
+                        if (bool.TryParse(val, out parsedAutoClose))
+                        {
+                            cfg.AutoClose = parsedAutoClose;
+                            validKeyCount++;
+                        }
+                        else hasInvalidEntries = true;
+                        break;
+                    case "ReduceBackground":
+                        bool parsedReduceBackground;
+                        if (bool.TryParse(val, out parsedReduceBackground))
+                        {
+                            cfg.ReduceBackground = parsedReduceBackground;
+                            validKeyCount++;
+                        }
+                        else hasInvalidEntries = true;
+                        break;
+                    case "BackgroundFps":
+                        int parsedBackgroundFps;
+                        if (int.TryParse(val, out parsedBackgroundFps) && parsedBackgroundFps >= 1 && parsedBackgroundFps <= 1000)
+                        {
+                            cfg.BackgroundFps = parsedBackgroundFps;
+                            validKeyCount++;
+                        }
+                        else hasInvalidEntries = true;
+                        break;
+                    case "AutoAttach":
+                        bool auto;
+                        if (bool.TryParse(val, out auto)) { cfg.AutoAttach = auto; validKeyCount++; }
+                        else hasInvalidEntries = true;
+                        break;
+
                     case "LaunchArgs":
                         cfg.LaunchArgs = SanitizeSingleLine(val);
                         validKeyCount++;
@@ -720,6 +862,18 @@ namespace PetitPlanetFpsUnlocker
             sb.AppendLine("TargetFps=" + safeFps);
             sb.AppendLine("MinimizeOnLaunch=" + MinimizeOnLaunch);
             sb.AppendLine("MinimizeToTrayOnClose=" + MinimizeToTrayOnClose);
+            sb.AppendLine("MonitorId=" + SanitizeSingleLine(MonitorId));
+            sb.AppendLine("WindowMode=" + WindowMode);
+            sb.AppendLine("Width=" + Width);
+            sb.AppendLine("Height=" + Height);
+            sb.AppendLine("Refresh=" + Refresh);
+            sb.AppendLine("Priority=" + Priority);
+            sb.AppendLine("CustomMode=" + CustomMode);
+            sb.AppendLine("ChangeDesktop=" + ChangeDesktop);
+            sb.AppendLine("AutoClose=" + AutoClose);
+            sb.AppendLine("ReduceBackground=" + ReduceBackground);
+            sb.AppendLine("BackgroundFps=" + BackgroundFps);
+            sb.AppendLine("AutoAttach=" + AutoAttach);
             sb.AppendLine("LaunchArgs=" + safeArgs);
             return sb.ToString();
         }

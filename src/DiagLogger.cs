@@ -11,7 +11,7 @@ namespace PetitPlanetFpsUnlocker
     /// </summary>
     public static class DiagLogger
     {
-        public const string ToolVersion = "1.0.1";
+        public const string ToolVersion = "1.0.2";
         internal const long MaxLogFileBytes = 256 * 1024;
 
         private static readonly object _logLock = new object();
@@ -202,22 +202,38 @@ namespace PetitPlanetFpsUnlocker
                                    (input[i + 2] == '\\' || input[i + 2] == '/') &&
                                    (i == 0 || !char.IsLetterOrDigit(input[i - 1]));
 
-                if (!isDriveRoot)
+                int rootSeparator = isDriveRoot ? i + 2 : -1;
+                const string volumePrefix = @"\\?\Volume{";
+                if (!isDriveRoot && input[i] == '\\' &&
+                    string.Compare(input, i, volumePrefix, 0, volumePrefix.Length, StringComparison.OrdinalIgnoreCase) == 0)
                 {
-                    sb.Append(input[i]);
-                    i++;
+                    int close = input.IndexOf(@"}\", i + volumePrefix.Length, StringComparison.Ordinal);
+                    Guid volume;
+                    if (close == i + volumePrefix.Length + 36 &&
+                        Guid.TryParse(input.Substring(i + volumePrefix.Length, 36), out volume))
+                        rootSeparator = close + 1;
+                }
+
+                if (rootSeparator < 0)
+                {
+                    sb.Append(input[i++]);
                     continue;
                 }
 
-                // Consume path until delimiter (quotes, control chars, punctuation, or start of another drive root)
-                int end = i + 3;
-                int lastSep = i + 2;
+                int end = rootSeparator + 1;
+                int lastSep = rootSeparator;
                 while (end < input.Length)
                 {
                     char c = input[end];
                     if (c == '"' || c == '\'' || c == ';' || c == ',' || c == '\r' || c == '\n' || c == ')' || c == ']' ||
                         c == '\u201C' || c == '\u201D' || c == '\u2018' || c == '\u2019' ||
                         c == '\uFF08' || c == '\uFF09' || c == '\uFF0C' || c == '\uFF1B' || c == '\u3002' || c == '\u3011')
+                        break;
+
+                    // A diagnostic suffix may follow an unquoted path. Its slash is not part of the filename.
+                    if ((c == 'W' || c == 'w') && end + 6 < input.Length && char.IsDigit(input[end + 6]) &&
+                        (char.IsWhiteSpace(input[end - 1]) || input[end - 1] == '(') &&
+                        string.Compare(input, end, "Win32=", 0, 6, StringComparison.OrdinalIgnoreCase) == 0)
                         break;
 
                     if (end > i + 3 &&
@@ -234,7 +250,7 @@ namespace PetitPlanetFpsUnlocker
                 }
 
                 string fullSegment = input.Substring(i, end - i).TrimEnd();
-                if (lastSep > i + 2 && lastSep + 1 < i + fullSegment.Length)
+                if (lastSep > rootSeparator && lastSep + 1 < i + fullSegment.Length)
                 {
                     string fileName = input.Substring(lastSep + 1, (i + fullSegment.Length) - (lastSep + 1));
                     sb.Append("<local-path>\\");

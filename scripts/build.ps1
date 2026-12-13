@@ -39,6 +39,13 @@ if (-not [string]::IsNullOrWhiteSpace($outputDir) -and -not (Test-Path $outputDi
     (Join-Path $srcDir 'Program.cs') `
     (Join-Path $srcDir 'AppConfig.cs') `
     (Join-Path $srcDir 'NativeMethods.cs') `
+    (Join-Path $srcDir 'LaunchFiles.cs') `
+    (Join-Path $srcDir 'ImageVerifier.cs') `
+    (Join-Path $srcDir 'ModuleQuery.cs') `
+    (Join-Path $srcDir 'GameDiscovery.cs') `
+    (Join-Path $srcDir 'DisplayManager.cs') `
+    (Join-Path $srcDir 'WindowVisibility.cs') `
+    (Join-Path $srcDir 'OptionsForm.cs') `
     (Join-Path $srcDir 'FpsUnlockerEngine.cs') `
     (Join-Path $srcDir 'MainForm.cs')
 

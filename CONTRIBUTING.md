@@ -28,6 +28,9 @@ powershell -ExecutionPolicy Bypass -File .\scripts\test.ps1
 │   ├── MainForm.cs            # 主窗口界面与系统托盘交互
 │   ├── FpsUnlockerEngine.cs   # PE 特征码严格扫描、游戏进程启动与帧率同步
 │   ├── AppConfig.cs           # config.ini 原子读写与默认配置恢复
+│   ├── LaunchFiles.cs         # 启动文件句柄、身份比对与加载映像核对
+│   ├── DiagLogger.cs          # 本地诊断日志与路径脱敏
+│   ├── AssemblyInfo.cs        # 程序集版本和产品信息
 │   ├── NativeMethods.cs       # Win32 API P/Invoke 声明
 │   └── app.manifest           # UAC 管理员清单与高 DPI 适配
 ├── tests/
@@ -35,7 +38,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\test.ps1
 ├── scripts/
 │   ├── build.ps1              # 一键编译脚本
 │   └── test.ps1               # 一键运行自动化测试脚本
-└── .github/                   # Issue/PR 模板与 CI 自动构建配置
+└── .github/                   # Issue/PR 模板与 手动 CI 构建配置
 ```
 
 ## 3. 代码风格与规范
@@ -66,4 +69,11 @@ powershell -ExecutionPolicy Bypass -File .\scripts\test.ps1
 1. Fork 本仓库并创建你的开发分支。
 2. 完成修改后，在本地运行 `.\scripts\build.ps1` 和 `.\scripts\test.ps1` 确认编译与自动化测试全部通过。
 3. 确认 `git status` 中未包含 `config.ini`、`*.exe` 等本地产物或个人路径。
-4. 提交 PR 并按模板填写变更说明与测试结果，等待维护者 Review 与 CI 构建通过后合并。
+4. 提交 PR 并按模板填写变更说明与测试结果，等待维护者审查和构建、测试通过后合并。
+
+## 发布核验
+
+1. 审核目标提交及工作流。仅在本地运行经审核的源码。执行 `pwsh -File scripts/build.ps1` 和 `pwsh -File scripts/test.ps1`，保留日志并确认全部通过。验证构建与已验收文件分目录保存。Actions 仅允许在获得托管执行授权后手动触发，只有只读构建验证，无发布权限。禁止在个人 Runner 执行不受信任的 PR。
+2. 复核源码快照、版本、已验收 EXE 的大小和独立记录的 SHA256。确认远程没有同名标签或 Release，获得授权后推送提交和对应标签。
+3. 在干净工作树运行 `pwsh -File scripts/release-draft.ps1 -Tag $tag -Product $folder -ExpectedHash $hash -ExpectedSize $bytes`，参数使用验收记录。脚本仅上传 EXE 和校验文件并创建草稿。查询失败或同名版本存在时停止，不覆盖。
+4. 将草稿附件下载到空目录，核对两项文件名、大小、SHA256、版本及标签指向。确认无误并取得发布授权后，使用 `gh release edit $tag --draft=false` 公开，再次下载并核验。任何异常均停止并报告。

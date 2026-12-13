@@ -88,7 +88,8 @@ namespace PetitPlanetFpsUnlocker
     {
         bool ValidateLaunchTarget(
             string rawGameExePath,
-            bool userConfirmedUnverified,
+            string approvedIdentity,
+            out LaunchFiles files,
             out string canonicalExePath,
             out string gameDir,
             out uint fpsRva,
@@ -113,12 +114,7 @@ namespace PetitPlanetFpsUnlocker
 
         ProcessCheckStatus CheckProcessStatus(IntPtr processHandle, out int win32Error);
 
-        bool TryGetModuleInfo(
-            IntPtr processHandle,
-            uint processId,
-            string moduleName,
-            out IntPtr moduleBase,
-            out uint moduleSize);
+        ModuleResult QueryModule(IntPtr processHandle, uint processId, string moduleName);
 
         bool ReadMemory(
             IntPtr processHandle,
@@ -151,13 +147,11 @@ namespace PetitPlanetFpsUnlocker
         private const int DefaultModulePollIntervalMs = 250;
         private const int DefaultFpsPollIntervalMs = 1000;
         private const int DefaultJoinTimeoutMs = 3000;
-        private const int DefaultMaxConsecutiveWriteErrors = 5;
         private const int DefaultMaxConsecutiveReadErrors = 30;
         private const int DefaultMaxConsecutiveInvalidValues = 15;
         private const int SaneMaxReadFps = 1000;
         private const int ExpectedInitialTargetFrameRate = -1;
         private const int MaxPeSections = 96;
-        private const int MaxScanCacheEntries = 8;
         private const int MaxCommandLineLength = 32767;
         private const string ExpectedExeFileName = "PetitPlanet.exe";
         private const string ExpectedUnityDllFileName = "UnityPlayer.dll";
@@ -216,6 +210,21 @@ namespace PetitPlanetFpsUnlocker
             MonitoringError = 3
         }
 
+        internal WindowVisibilityTracker Tracker { get; private set; }
+        internal long LastVisibilityWork;
+        internal int MonitorPasses;
+        internal int SessionBackground
+        {
+            get
+            {
+                lock (_stateLock)
+                {
+                    var settings = _currentSession == null ? null : _currentSession.Options;
+                    return settings != null && settings.ReduceBackground ? settings.BackgroundFps : 0;
+                }
+            }
+        }
+
         private sealed class MonitoringSession
         {
             public long Id;
@@ -223,34 +232,48 @@ namespace PetitPlanetFpsUnlocker
             public AutoResetEvent FpsChangedEvent;
             public IntPtr ProcessHandle;
             public uint ProcessId;
+            public Func<bool> Cancelled;
+            public bool Attached, Automatic, Denied;
+            public readonly Stopwatch Runtime = Stopwatch.StartNew();
+            public ModuleResult LastQuery;
+            public long NextRecoveryLog;
+            public string Mode { get { return !Attached ? "Launch" : Automatic ? "AutoAttach" : "Attach"; } }
+            public AppConfig Options;
             public DateTime? ProcessStartTimeUtc;
             public int StartTimeWin32Error;
+            public LaunchFiles Files;
+            public string GamePath;
+            public string Identity;
             public uint FpsRva;
             public uint ExpectedImageSize;
             public Thread WorkerThread;
             public volatile bool StopRequested;
         }
 
-        private sealed class DllScanCacheEntry
-        {
-            public string NormalizedPath;
-            public long FileSize;
-            public long LastWriteTimeUtcTicks;
-            public uint FpsRva;
-            public uint ImageSize;
-            public string UnityVersion;
-            public bool IsVerifiedUnityVersion;
-            public long Sequence;
-        }
-
-        private static readonly object _scanCacheLock = new object();
-        private static readonly List<DllScanCacheEntry> _scanCache = new List<DllScanCacheEntry>();
-        private static long _scanCacheSequence;
-
         private readonly object _stateLock = new object();
         private readonly IProcessBackend _backend;
+        internal Func<long> ElapsedForTest { get; set; }
+        private long RuntimeMs(MonitoringSession session)
+        {
+            return ElapsedForTest == null ? session.Runtime.ElapsedMilliseconds : ElapsedForTest();
+        }
 
+        internal AppConfig Options { get; set; }
+        internal bool CloseAfterExit { get; private set; }
+        private volatile string _displayStatus;
+        internal string DisplayStatus { get { return _displayStatus; } }
+        private volatile int _effectiveFps;
+        internal int EffectiveFps { get { return _effectiveFps; } }
         private int _targetFps = AppConfig.DefaultFps;
+        private sealed class Confirmation
+        {
+            internal string Identity, Path, Arguments;
+            internal AppConfig Settings;
+        }
+        private Confirmation _pendingIdentity;
+        internal long SessionGeneration { get { lock (_stateLock) return _nextSessionId; } }
+        private MonitoringSession _retrySession;
+        private bool _closeWhenTrackedExits;
         private int _disposeOnce;
         private volatile bool _isDisposed;
         private EngineState _state = EngineState.Idle;
@@ -269,7 +292,6 @@ namespace PetitPlanetFpsUnlocker
         internal int ModulePollIntervalMs = DefaultModulePollIntervalMs;
         internal int FpsPollIntervalMs = DefaultFpsPollIntervalMs;
         internal int MaxConsecutiveReadErrors = DefaultMaxConsecutiveReadErrors;
-        internal int MaxConsecutiveWriteErrors = DefaultMaxConsecutiveWriteErrors;
         internal int MaxConsecutiveInvalidValues = DefaultMaxConsecutiveInvalidValues;
 
         private int _prematureObjectDisposedCountForTest;
@@ -371,220 +393,72 @@ namespace PetitPlanetFpsUnlocker
             }
         }
 
-        /// <summary>
-        /// Canonicalizes and validates the target game executable path.
-        /// Rejects relative paths, UNC paths, device/namespace paths, control characters, and non-PetitPlanet.exe targets.
-        /// </summary>
-        public static bool ValidateGameExecutablePath(string rawPath, out string canonicalPath, out string error)
+        internal static bool TryNormalizeGamePath(string raw, out string path, out string error)
         {
-            canonicalPath = null;
-            error = null;
-
-            if (string.IsNullOrWhiteSpace(rawPath))
-            {
-                error = "未设置游戏主程序路径，请先选择 PetitPlanet.exe。";
-                return false;
-            }
-
-            if (rawPath.IndexOf('\r') >= 0 || rawPath.IndexOf('\n') >= 0 || rawPath.IndexOf('\0') >= 0)
-            {
-                error = "游戏路径包含非法的换行或空字符。";
-                return false;
-            }
-
-            string trimmed = rawPath.Trim();
-            char[] invalidChars = Path.GetInvalidPathChars();
-            for (int i = 0; i < invalidChars.Length; i++)
-            {
-                if (trimmed.IndexOf(invalidChars[i]) >= 0)
-                {
-                    error = "游戏路径包含非法字符。";
-                    return false;
-                }
-            }
-
-            if (trimmed.StartsWith(@"\\", StringComparison.Ordinal) ||
-                trimmed.StartsWith("//", StringComparison.Ordinal) ||
-                trimmed.StartsWith(@"\\.\", StringComparison.Ordinal) ||
-                trimmed.StartsWith(@"\\?\", StringComparison.Ordinal))
-            {
-                error = "不允许使用网络 UNC 路径或设备路径，请选择本地磁盘上的 PetitPlanet.exe。";
-                return false;
-            }
-
-            Uri parsedUri;
-            if (Uri.TryCreate(trimmed, UriKind.Absolute, out parsedUri) && parsedUri.IsUnc)
-            {
-                error = "不允许使用网络 UNC 路径，请选择本地磁盘上的 PetitPlanet.exe。";
-                return false;
-            }
-
-            try
-            {
-                if (!Path.IsPathRooted(trimmed) ||
-                    trimmed.Length < 3 ||
-                    !char.IsLetter(trimmed[0]) ||
-                    trimmed[1] != ':' ||
-                    (trimmed[2] != '\\' && trimmed[2] != '/'))
-                {
-                    error = "请提供完整的本地驱动器绝对路径（例如 D:\\...\\PetitPlanet.exe）。";
-                    return false;
-                }
-
-                canonicalPath = Path.GetFullPath(trimmed);
-            }
-            catch (Exception ex)
-            {
-                canonicalPath = null;
-                error = "游戏路径格式无效：" + ex.Message;
-                return false;
-            }
-
-            if (string.IsNullOrEmpty(canonicalPath) ||
-                canonicalPath.StartsWith(@"\\", StringComparison.Ordinal) ||
-                canonicalPath.Length < 3 ||
-                !char.IsLetter(canonicalPath[0]) ||
-                canonicalPath[1] != ':' ||
-                canonicalPath[2] != '\\')
-            {
-                canonicalPath = null;
-                error = "游戏路径必须为本地驱动器路径。";
-                return false;
-            }
-
-            string fileName = Path.GetFileName(canonicalPath);
-            if (!string.Equals(fileName, ExpectedExeFileName, StringComparison.OrdinalIgnoreCase))
-            {
-                canonicalPath = null;
-                error = "目标文件名必须是 PetitPlanet.exe，已拒绝启动其他程序。";
-                return false;
-            }
-
-            try
-            {
-                if (Directory.Exists(canonicalPath) || !File.Exists(canonicalPath))
-                {
-                    canonicalPath = null;
-                    error = "游戏主程序不存在，请先选择有效的 PetitPlanet.exe。";
-                    return false;
-                }
-            }
-            catch (Exception ex)
-            {
-                canonicalPath = null;
-                error = "检查游戏主程序失败：" + ex.Message;
-                return false;
-            }
-
-            return true;
+            return TryNormalizeTargetPath(raw, ExpectedExeFileName, out path, out error);
         }
 
-        /// <summary>
-        /// Canonicalizes and validates a local UnityPlayer.dll path.
-        /// Rejects relative, UNC, device/namespace paths, control characters, and non-UnityPlayer.dll targets.
-        /// </summary>
-        public static bool ValidateUnityPlayerPath(string rawDllPath, out string canonicalPath, out string error)
+        private static bool TryNormalizeTargetPath(string raw, string expectedName, out string path, out string error)
         {
-            canonicalPath = null;
-            error = null;
-
-            if (string.IsNullOrWhiteSpace(rawDllPath))
-            {
-                error = "未提供 UnityPlayer.dll 路径。";
+            path = null;
+            error = "请提供本地磁盘上有效的 " + expectedName + " 完整路径。";
+            if (string.IsNullOrWhiteSpace(raw) || raw.IndexOfAny(Path.GetInvalidPathChars()) >= 0)
                 return false;
-            }
-
-            if (rawDllPath.IndexOf('\r') >= 0 || rawDllPath.IndexOf('\n') >= 0 || rawDllPath.IndexOf('\0') >= 0)
-            {
-                error = "UnityPlayer.dll 路径包含非法的换行或空字符。";
+            string value = raw.Trim().Replace('/', '\\');
+            bool extended = value.StartsWith(@"\\?\", StringComparison.Ordinal);
+            if (extended) value = value.Substring(4);
+            if (value.Length < 3 || !((value[0] >= 'A' && value[0] <= 'Z') || (value[0] >= 'a' && value[0] <= 'z')) ||
+                value[1] != ':' || value[2] != '\\')
                 return false;
-            }
-
-            string trimmed = rawDllPath.Trim();
-            char[] invalidChars = Path.GetInvalidPathChars();
-            for (int i = 0; i < invalidChars.Length; i++)
-            {
-                if (trimmed.IndexOf(invalidChars[i]) >= 0)
-                {
-                    error = "UnityPlayer.dll 路径包含非法字符。";
-                    return false;
-                }
-            }
-
-            if (trimmed.StartsWith(@"\\", StringComparison.Ordinal) ||
-                trimmed.StartsWith("//", StringComparison.Ordinal) ||
-                trimmed.StartsWith(@"\\.\", StringComparison.Ordinal) ||
-                trimmed.StartsWith(@"\\?\", StringComparison.Ordinal))
-            {
-                error = "不允许使用网络 UNC 路径或设备路径加载 UnityPlayer.dll。";
-                return false;
-            }
-
-            Uri parsedUri;
-            if (Uri.TryCreate(trimmed, UriKind.Absolute, out parsedUri) && parsedUri.IsUnc)
-            {
-                error = "不允许使用网络 UNC 路径加载 UnityPlayer.dll。";
-                return false;
-            }
-
             try
             {
-                if (!Path.IsPathRooted(trimmed) ||
-                    trimmed.Length < 3 ||
-                    !char.IsLetter(trimmed[0]) ||
-                    trimmed[1] != ':' ||
-                    (trimmed[2] != '\\' && trimmed[2] != '/'))
+                foreach (string part in value.Substring(3).Split('\\'))
                 {
-                    error = "UnityPlayer.dll 路径必须为完整的本地驱动器绝对路径。";
-                    return false;
+                    if (!extended && (part == "." || part == "..")) continue;
+                    if (part.Length == 0 || part.EndsWith(".", StringComparison.Ordinal) ||
+                        part.EndsWith(" ", StringComparison.Ordinal) || part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+                        System.Text.RegularExpressions.Regex.IsMatch(part, @"^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³]) *(?:\.|$)",
+                            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant))
+                        return false;
                 }
-
-                canonicalPath = Path.GetFullPath(trimmed);
+                if (!string.Equals(Path.GetFileName(value), expectedName, StringComparison.OrdinalIgnoreCase))
+                    return false;
+                string full = Path.GetFullPath(value);
+                path = extended || full.Length >= 260 ? @"\\?\" + full : full;
+                error = null;
+                return true;
             }
             catch (Exception ex)
             {
-                canonicalPath = null;
-                error = "UnityPlayer.dll 路径格式无效：" + ex.Message;
+                error = "路径格式无效：" + ex.Message;
                 return false;
             }
+        }
 
-            if (string.IsNullOrEmpty(canonicalPath) ||
-                canonicalPath.StartsWith(@"\\", StringComparison.Ordinal) ||
-                canonicalPath.Length < 3 ||
-                !char.IsLetter(canonicalPath[0]) ||
-                canonicalPath[1] != ':' ||
-                canonicalPath[2] != '\\')
-            {
-                canonicalPath = null;
-                error = "UnityPlayer.dll 路径必须为本地驱动器路径。";
-                return false;
-            }
-
-            string fileName = Path.GetFileName(canonicalPath);
-            if (!string.Equals(fileName, ExpectedUnityDllFileName, StringComparison.OrdinalIgnoreCase))
-            {
-                canonicalPath = null;
-                error = "引擎核心库文件名必须是 UnityPlayer.dll，已拒绝验证其他文件。";
-                return false;
-            }
-
+        private static bool ValidateTargetPath(string raw, string expectedName, out string path, out string error)
+        {
+            if (!TryNormalizeTargetPath(raw, expectedName, out path, out error)) return false;
             try
             {
-                if (Directory.Exists(canonicalPath) || !File.Exists(canonicalPath))
-                {
-                    canonicalPath = null;
-                    error = "未找到同目录的 UnityPlayer.dll，请确认所选路径位于游戏根目录。";
-                    return false;
-                }
+                string drive = path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path.Substring(4, 3) : path.Substring(0, 3);
+                DriveType type = new DriveInfo(drive).DriveType;
+                if ((type == DriveType.Fixed || type == DriveType.Removable || type == DriveType.Ram) && File.Exists(path))
+                    return true;
+                error = expectedName + " 不存在或未位于可用的本地磁盘。";
             }
-            catch (Exception ex)
-            {
-                canonicalPath = null;
-                error = "检查 UnityPlayer.dll 失败：" + ex.Message;
-                return false;
-            }
+            catch (Exception ex) { error = "检查本地文件失败：" + ex.Message; }
+            path = null;
+            return false;
+        }
 
-            return true;
+        public static bool ValidateGameExecutablePath(string rawPath, out string canonicalPath, out string error)
+        {
+            return ValidateTargetPath(rawPath, ExpectedExeFileName, out canonicalPath, out error);
+        }
+
+        public static bool ValidateUnityPlayerPath(string rawPath, out string canonicalPath, out string error)
+        {
+            return ValidateTargetPath(rawPath, ExpectedUnityDllFileName, out canonicalPath, out error);
         }
 
         internal static string NormalizePublisherName(string name)
@@ -1017,7 +891,9 @@ namespace PetitPlanetFpsUnlocker
             out TargetIdentityInfo exeInfo,
             out TargetIdentityInfo dllInfo,
             out bool requiresConfirmation,
-            out string error)
+            out string error,
+            LaunchFiles files = null,
+            string approvedIdentity = null)
         {
             canonicalExePath = null;
             canonicalUnityDllPath = null;
@@ -1081,6 +957,16 @@ namespace PetitPlanetFpsUnlocker
                 return false;
             }
 
+            if (files != null)
+            {
+                files.CaptureIdentity(exeInfo, dllInfo);
+                if (approvedIdentity != null && !string.Equals(approvedIdentity, files.Identity, StringComparison.Ordinal))
+                {
+                    error = "文件或签名状态自上次确认后已变化，请重新开始。";
+                    return false;
+                }
+            }
+
             // Step 4: If either binary requires per-launch user confirmation, stop BEFORE any PE / FVI parsing
             if (exeRequiresConfirm || dllRequiresConfirm)
             {
@@ -1089,6 +975,7 @@ namespace PetitPlanetFpsUnlocker
                     error = exeErr + "\n" + dllErr;
                 else
                     error = exeRequiresConfirm ? exeErr : dllErr;
+                if (files != null) error += "\n\n" + files.DisplayIdentity;
                 return false;
             }
 
@@ -1208,7 +1095,7 @@ namespace PetitPlanetFpsUnlocker
             return true;
         }
 
-        private sealed class RealBinaryContentInspector : IBinaryContentInspector
+        internal sealed class RealBinaryContentInspector : IBinaryContentInspector
         {
             public static readonly RealBinaryContentInspector Instance = new RealBinaryContentInspector();
 
@@ -1313,6 +1200,8 @@ namespace PetitPlanetFpsUnlocker
             internal static Action OnAfterClearLastErrorBeforeWinVerifyTrustForTest { get; set; }
             internal static Action<int, int> OnAfterWinVerifyTrustForTest { get; set; }
 
+            internal static Action AfterWinTrustStateClosedForTest { get; set; }
+
             private WinTrustAuthenticodeVerifier()
             {
             }
@@ -1324,6 +1213,24 @@ namespace PetitPlanetFpsUnlocker
                 out string signerCommonName,
                 out string signerSubject)
             {
+                try
+                {
+                    using (var file = File.Open(filePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                        return VerifyOpenFile(filePath, file, out trustHResult, out lastWin32Error, out signerCommonName, out signerSubject);
+                }
+                catch (Exception ex)
+                {
+                    trustHResult = NativeMethods.TRUST_E_FAIL;
+                    lastWin32Error = 0;
+                    signerCommonName = signerSubject = string.Empty;
+                    DiagLogger.LogException("Identity", "Open signature target", ex);
+                    return false;
+                }
+            }
+
+            internal static bool VerifyOpenFile(string filePath, FileStream file, out int trustHResult,
+                out int lastWin32Error, out string signerCommonName, out string signerSubject)
+            {
                 trustHResult = 0;
                 lastWin32Error = 0;
                 signerCommonName = string.Empty;
@@ -1333,68 +1240,69 @@ namespace PetitPlanetFpsUnlocker
                 IntPtr fileInfoPtr = IntPtr.Zero;
                 var wvtData = new NativeMethods.WINTRUST_DATA();
                 bool needCloseState = false;
+                Microsoft.Win32.SafeHandles.SafeFileHandle safeHandle = null;
+                bool addedRef = false;
 
                 try
                 {
-                    // Hold a read-share lock across WinVerifyTrust and signer extraction to prevent TOCTOU file replacement
-                    using (var readLock = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                    if (file == null) return false;
+                    safeHandle = file.SafeFileHandle;
+                    if (safeHandle == null || safeHandle.IsClosed || safeHandle.IsInvalid) return false;
+                    safeHandle.DangerousAddRef(ref addedRef);
+                    filePathPtr = Marshal.StringToCoTaskMemUni(filePath);
+                    int fileInfoSize = Marshal.SizeOf(typeof(NativeMethods.WINTRUST_FILE_INFO));
+                    fileInfoPtr = Marshal.AllocCoTaskMem(fileInfoSize);
+
+                    var fileInfo = new NativeMethods.WINTRUST_FILE_INFO();
+                    fileInfo.cbStruct = (uint)fileInfoSize;
+                    fileInfo.pcwszFilePath = filePathPtr;
+                    fileInfo.hFile = safeHandle.DangerousGetHandle();
+                    fileInfo.pgKnownSubject = IntPtr.Zero;
+                    Marshal.StructureToPtr(fileInfo, fileInfoPtr, false);
+
+                    wvtData.cbStruct = (uint)Marshal.SizeOf(typeof(NativeMethods.WINTRUST_DATA));
+                    wvtData.pPolicyCallbackData = IntPtr.Zero;
+                    wvtData.pSIPClientData = IntPtr.Zero;
+                    wvtData.dwUIChoice = NativeMethods.WTD_UI_NONE;
+                    wvtData.fdwRevocationChecks = NativeMethods.WTD_REVOKE_WHOLECHAIN;
+                    wvtData.dwUnionChoice = NativeMethods.WTD_CHOICE_FILE;
+                    wvtData.pFile = fileInfoPtr;
+                    wvtData.dwStateAction = NativeMethods.WTD_STATEACTION_VERIFY;
+                    wvtData.hWVTStateData = IntPtr.Zero;
+                    wvtData.pwszURLReference = IntPtr.Zero;
+                    // Local cache-only chain revocation check (official WTD_CACHE_ONLY_URL_RETRIEVAL = 0x00001000)
+                    wvtData.dwProvFlags = NativeMethods.WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT |
+                                          NativeMethods.WTD_CACHE_ONLY_URL_RETRIEVAL;
+                    wvtData.dwUIContext = NativeMethods.WTD_UICONTEXT_EXECUTE;
+                    wvtData.pSignatureSettings = IntPtr.Zero;
+
+                    // Clear Win32 thread LastError immediately before WinVerifyTrust so residual errors
+                    // from prior Win32 API calls cannot leak into Marshal.GetLastWin32Error().
+                    NativeMethods.SetLastError(0);
+                    Action beforeWvtHook = OnAfterClearLastErrorBeforeWinVerifyTrustForTest;
+                    if (beforeWvtHook != null)
+                        beforeWvtHook();
+
+                    needCloseState = true;
+                    trustHResult = NativeMethods.WinVerifyTrust(
+                        NativeMethods.INVALID_HANDLE_VALUE,
+                        NativeMethods.WINTRUST_ACTION_GENERIC_VERIFY_V2,
+                        ref wvtData);
+                    lastWin32Error = Marshal.GetLastWin32Error();
+
+                    Action<int, int> afterWvtHook = OnAfterWinVerifyTrustForTest;
+                    if (afterWvtHook != null)
+                        afterWvtHook(trustHResult, lastWin32Error);
+
+                    if (trustHResult == 0 ||
+                        trustHResult == NativeMethods.CERT_E_REVOCATION_FAILURE ||
+                        trustHResult == NativeMethods.CRYPT_E_REVOCATION_OFFLINE ||
+                        trustHResult == NativeMethods.CRYPT_E_NO_REVOCATION_CHECK)
                     {
-                        filePathPtr = Marshal.StringToCoTaskMemUni(filePath);
-                        int fileInfoSize = Marshal.SizeOf(typeof(NativeMethods.WINTRUST_FILE_INFO));
-                        fileInfoPtr = Marshal.AllocCoTaskMem(fileInfoSize);
-
-                        var fileInfo = new NativeMethods.WINTRUST_FILE_INFO();
-                        fileInfo.cbStruct = (uint)fileInfoSize;
-                        fileInfo.pcwszFilePath = filePathPtr;
-                        fileInfo.hFile = IntPtr.Zero;
-                        fileInfo.pgKnownSubject = IntPtr.Zero;
-                        Marshal.StructureToPtr(fileInfo, fileInfoPtr, false);
-
-                        wvtData.cbStruct = (uint)Marshal.SizeOf(typeof(NativeMethods.WINTRUST_DATA));
-                        wvtData.pPolicyCallbackData = IntPtr.Zero;
-                        wvtData.pSIPClientData = IntPtr.Zero;
-                        wvtData.dwUIChoice = NativeMethods.WTD_UI_NONE;
-                        wvtData.fdwRevocationChecks = NativeMethods.WTD_REVOKE_WHOLECHAIN;
-                        wvtData.dwUnionChoice = NativeMethods.WTD_CHOICE_FILE;
-                        wvtData.pFile = fileInfoPtr;
-                        wvtData.dwStateAction = NativeMethods.WTD_STATEACTION_VERIFY;
-                        wvtData.hWVTStateData = IntPtr.Zero;
-                        wvtData.pwszURLReference = IntPtr.Zero;
-                        // Local cache-only chain revocation check (official WTD_CACHE_ONLY_URL_RETRIEVAL = 0x00001000)
-                        wvtData.dwProvFlags = NativeMethods.WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT |
-                                              NativeMethods.WTD_CACHE_ONLY_URL_RETRIEVAL;
-                        wvtData.dwUIContext = NativeMethods.WTD_UICONTEXT_EXECUTE;
-                        wvtData.pSignatureSettings = IntPtr.Zero;
-
-                        // Clear Win32 thread LastError immediately before WinVerifyTrust so residual errors
-                        // from prior Win32 API calls cannot leak into Marshal.GetLastWin32Error().
-                        NativeMethods.SetLastError(0);
-                        Action beforeWvtHook = OnAfterClearLastErrorBeforeWinVerifyTrustForTest;
-                        if (beforeWvtHook != null)
-                            beforeWvtHook();
-
-                        needCloseState = true;
-                        trustHResult = NativeMethods.WinVerifyTrust(
-                            NativeMethods.INVALID_HANDLE_VALUE,
-                            NativeMethods.WINTRUST_ACTION_GENERIC_VERIFY_V2,
-                            ref wvtData);
-                        lastWin32Error = Marshal.GetLastWin32Error();
-
-                        Action<int, int> afterWvtHook = OnAfterWinVerifyTrustForTest;
-                        if (afterWvtHook != null)
-                            afterWvtHook(trustHResult, lastWin32Error);
-
-                        if (trustHResult == 0 ||
-                            trustHResult == NativeMethods.CERT_E_REVOCATION_FAILURE ||
-                            trustHResult == NativeMethods.CRYPT_E_REVOCATION_OFFLINE ||
-                            trustHResult == NativeMethods.CRYPT_E_NO_REVOCATION_CHECK)
-                        {
-                            TryReadSignerInfo(filePath, out signerCommonName, out signerSubject);
-                        }
-
-                        GC.KeepAlive(readLock);
-                        return true;
+                        TryReadSignerInfo(filePath, out signerCommonName, out signerSubject);
                     }
+
+                    return true;
                 }
                 catch (Exception ex)
                 {
@@ -1408,10 +1316,13 @@ namespace PetitPlanetFpsUnlocker
                         try
                         {
                             wvtData.dwStateAction = NativeMethods.WTD_STATEACTION_CLOSE;
+                            NativeMethods.SetLastError(0);
                             NativeMethods.WinVerifyTrust(
                                 NativeMethods.INVALID_HANDLE_VALUE,
                                 NativeMethods.WINTRUST_ACTION_GENERIC_VERIFY_V2,
                                 ref wvtData);
+                            Action closed = AfterWinTrustStateClosedForTest;
+                            if (closed != null) closed();
                         }
                         catch
                         {
@@ -1423,6 +1334,7 @@ namespace PetitPlanetFpsUnlocker
                         Marshal.FreeCoTaskMem(fileInfoPtr);
                     if (filePathPtr != IntPtr.Zero)
                         Marshal.FreeCoTaskMem(filePathPtr);
+                    if (addedRef) safeHandle.DangerousRelease();
                 }
             }
 
@@ -1454,65 +1366,7 @@ namespace PetitPlanetFpsUnlocker
             {
                 using (var fs = new FileStream(exePath, FileMode.Open, FileAccess.Read, FileShare.Read))
                 {
-                    if (fs.Length < 0x100)
-                    {
-                        error = "目标 PE 文件长度不足，非有效 PE 文件。";
-                        return false;
-                    }
-
-                    byte[] dosBuf = new byte[0x40];
-                    if (ReadExact(fs, dosBuf, 0, 0x40) != 0x40 || dosBuf[0] != 'M' || dosBuf[1] != 'Z')
-                    {
-                        error = "目标文件缺少有效的 DOS MZ 文件头。";
-                        return false;
-                    }
-
-                    int peOff = BitConverter.ToInt32(dosBuf, 0x3C);
-                    if (peOff < 0x40 || (long)peOff + 26L > fs.Length)
-                    {
-                        error = "目标 PE 文件头偏移无效。";
-                        return false;
-                    }
-
-                    fs.Seek(peOff, SeekOrigin.Begin);
-                    byte[] peBuf = new byte[26];
-                    if (ReadExact(fs, peBuf, 0, 26) != 26 ||
-                        peBuf[0] != 'P' || peBuf[1] != 'E' || peBuf[2] != 0 || peBuf[3] != 0)
-                    {
-                        error = "目标文件缺少有效的 PE\\0\\0 签名。";
-                        return false;
-                    }
-
-                    ushort machine = BitConverter.ToUInt16(peBuf, 4);
-                    if (machine != 0x8664)
-                    {
-                        error = "目标文件非 64 位 AMD64 PE 模块。";
-                        return false;
-                    }
-
-                    ushort numSections = BitConverter.ToUInt16(peBuf, 6);
-                    ushort optHeaderSize = BitConverter.ToUInt16(peBuf, 20);
-                    if (numSections == 0 || numSections > MaxPeSections || optHeaderSize < 0x70)
-                    {
-                        error = "目标 PE 区段或可选头结构异常。";
-                        return false;
-                    }
-
-                    long secTableEnd = (long)peOff + 24L + (long)optHeaderSize + (long)numSections * 40L;
-                    if (secTableEnd > fs.Length)
-                    {
-                        error = "目标 PE 区段表超出文件范围。";
-                        return false;
-                    }
-
-                    ushort optMagic = BitConverter.ToUInt16(peBuf, 24);
-                    if (optMagic != 0x020B)
-                    {
-                        error = "目标文件非 PE32+ (64位) 模块。";
-                        return false;
-                    }
-
-                    return true;
+                    return VerifyPe64Header(fs, out error);
                 }
             }
             catch (Exception ex)
@@ -1522,7 +1376,72 @@ namespace PetitPlanetFpsUnlocker
             }
         }
 
-        private static int ReadExact(Stream stream, byte[] buffer, int offset, int count)
+        internal static bool VerifyPe64Header(Stream fs, out string error)
+        {
+            error = null;
+            fs.Position = 0;
+            if (fs.Length < 0x100)
+            {
+                error = "目标 PE 文件长度不足，非有效 PE 文件。";
+                return false;
+            }
+
+            byte[] dosBuf = new byte[0x40];
+            if (ReadExact(fs, dosBuf, 0, 0x40) != 0x40 || dosBuf[0] != 'M' || dosBuf[1] != 'Z')
+            {
+                error = "目标文件缺少有效的 DOS MZ 文件头。";
+                return false;
+            }
+
+            int peOff = BitConverter.ToInt32(dosBuf, 0x3C);
+            if (peOff < 0x40 || (long)peOff + 26L > fs.Length)
+            {
+                error = "目标 PE 文件头偏移无效。";
+                return false;
+            }
+
+            fs.Seek(peOff, SeekOrigin.Begin);
+            byte[] peBuf = new byte[26];
+            if (ReadExact(fs, peBuf, 0, 26) != 26 ||
+                peBuf[0] != 'P' || peBuf[1] != 'E' || peBuf[2] != 0 || peBuf[3] != 0)
+            {
+                error = "目标文件缺少有效的 PE\\0\\0 签名。";
+                return false;
+            }
+
+            ushort machine = BitConverter.ToUInt16(peBuf, 4);
+            if (machine != 0x8664)
+            {
+                error = "目标文件非 64 位 AMD64 PE 模块。";
+                return false;
+            }
+
+            ushort numSections = BitConverter.ToUInt16(peBuf, 6);
+            ushort optHeaderSize = BitConverter.ToUInt16(peBuf, 20);
+            if (numSections == 0 || numSections > MaxPeSections || optHeaderSize < 0x70)
+            {
+                error = "目标 PE 区段或可选头结构异常。";
+                return false;
+            }
+
+            long secTableEnd = (long)peOff + 24L + (long)optHeaderSize + (long)numSections * 40L;
+            if (secTableEnd > fs.Length)
+            {
+                error = "目标 PE 区段表超出文件范围。";
+                return false;
+            }
+
+            ushort optMagic = BitConverter.ToUInt16(peBuf, 24);
+            if (optMagic != 0x020B)
+            {
+                error = "目标文件非 PE32+ (64位) 模块。";
+                return false;
+            }
+
+            return true;
+        }
+
+        internal static int ReadExact(Stream stream, byte[] buffer, int offset, int count)
         {
             int total = 0;
             while (total < count)
@@ -1561,111 +1480,6 @@ namespace PetitPlanetFpsUnlocker
             return false;
         }
 
-        internal static void ClearScanCacheForTesting()
-        {
-            lock (_scanCacheLock)
-            {
-                _scanCache.Clear();
-            }
-        }
-
-        private static void InvalidateScanCache(string normalizedPath)
-        {
-            if (string.IsNullOrEmpty(normalizedPath))
-                return;
-
-            lock (_scanCacheLock)
-            {
-                for (int i = _scanCache.Count - 1; i >= 0; i--)
-                {
-                    if (string.Equals(_scanCache[i].NormalizedPath, normalizedPath, StringComparison.OrdinalIgnoreCase))
-                        _scanCache.RemoveAt(i);
-                }
-            }
-        }
-
-        private static bool TryGetCachedScan(
-            string normalizedPath,
-            long fileSize,
-            long lastWriteTimeUtcTicks,
-            out uint fpsRva,
-            out uint imageSize,
-            out string unityVersion,
-            out bool isVerifiedVersion)
-        {
-            fpsRva = 0;
-            imageSize = 0;
-            unityVersion = string.Empty;
-            isVerifiedVersion = false;
-
-            lock (_scanCacheLock)
-            {
-                for (int i = 0; i < _scanCache.Count; i++)
-                {
-                    DllScanCacheEntry entry = _scanCache[i];
-                    if (string.Equals(entry.NormalizedPath, normalizedPath, StringComparison.OrdinalIgnoreCase) &&
-                        entry.FileSize == fileSize &&
-                        entry.LastWriteTimeUtcTicks == lastWriteTimeUtcTicks)
-                    {
-                        entry.Sequence = ++_scanCacheSequence;
-                        fpsRva = entry.FpsRva;
-                        imageSize = entry.ImageSize;
-                        unityVersion = entry.UnityVersion;
-                        isVerifiedVersion = entry.IsVerifiedUnityVersion;
-                        return true;
-                    }
-                }
-            }
-
-            return false;
-        }
-
-        private static void StoreCachedScan(
-            string normalizedPath,
-            long fileSize,
-            long lastWriteTimeUtcTicks,
-            uint fpsRva,
-            uint imageSize,
-            string unityVersion,
-            bool isVerifiedVersion)
-        {
-            lock (_scanCacheLock)
-            {
-                for (int i = _scanCache.Count - 1; i >= 0; i--)
-                {
-                    if (string.Equals(_scanCache[i].NormalizedPath, normalizedPath, StringComparison.OrdinalIgnoreCase))
-                        _scanCache.RemoveAt(i);
-                }
-
-                while (_scanCache.Count >= MaxScanCacheEntries)
-                {
-                    int oldestIdx = 0;
-                    long oldestSeq = _scanCache[0].Sequence;
-                    for (int i = 1; i < _scanCache.Count; i++)
-                    {
-                        if (_scanCache[i].Sequence < oldestSeq)
-                        {
-                            oldestSeq = _scanCache[i].Sequence;
-                            oldestIdx = i;
-                        }
-                    }
-                    _scanCache.RemoveAt(oldestIdx);
-                }
-
-                _scanCache.Add(new DllScanCacheEntry
-                {
-                    NormalizedPath = normalizedPath,
-                    FileSize = fileSize,
-                    LastWriteTimeUtcTicks = lastWriteTimeUtcTicks,
-                    FpsRva = fpsRva,
-                    ImageSize = imageSize,
-                    UnityVersion = unityVersion,
-                    IsVerifiedUnityVersion = isVerifiedVersion,
-                    Sequence = ++_scanCacheSequence
-                });
-            }
-        }
-
         /// <summary>
         /// Parses UnityPlayer.dll on disk and returns the RVA of Unity's internal targetFrameRate int32.
         /// Preserves the 4-argument signature for backwards compatibility.
@@ -1692,7 +1506,7 @@ namespace PetitPlanetFpsUnlocker
         }
 
         /// <summary>
-        /// Parses UnityPlayer.dll on disk (with bounded caching for verified successes),
+        /// Parses UnityPlayer.dll on disk for the UI preview,
         /// returns both targetFrameRate RVA and PE OptionalHeader.SizeOfImage for runtime cross-checking.
         /// FileVersionInfo is treated as auxiliary metadata only (never used to establish trust or hard-kill signed binaries).
         /// </summary>
@@ -1717,8 +1531,6 @@ namespace PetitPlanetFpsUnlocker
             }
 
             string normalizedPath;
-            long fileSize;
-            long lastWriteTicks;
             try
             {
                 normalizedPath = Path.GetFullPath(unityPlayerDllPath.Trim());
@@ -1728,18 +1540,12 @@ namespace PetitPlanetFpsUnlocker
                     return false;
                 }
 
-                var fileInfo = new FileInfo(normalizedPath);
-                fileSize = fileInfo.Length;
-                lastWriteTicks = fileInfo.LastWriteTimeUtc.Ticks;
             }
             catch (Exception ex)
             {
                 error = "检查 UnityPlayer.dll 路径失败：" + ex.Message;
                 return false;
             }
-
-            if (TryGetCachedScan(normalizedPath, fileSize, lastWriteTicks, out fpsRva, out imageSize, out unityVersion, out isVerifiedVersion))
-                return true;
 
             try
             {
@@ -1783,21 +1589,18 @@ namespace PetitPlanetFpsUnlocker
             }
             catch (UnauthorizedAccessException)
             {
-                InvalidateScanCache(normalizedPath);
                 error = "无权限读取 UnityPlayer.dll，请尝试以管理员身份运行。";
                 DiagLogger.LogUnityInspection(unityVersion, isVerifiedVersion, false, 0, error);
                 return false;
             }
             catch (IOException ex)
             {
-                InvalidateScanCache(normalizedPath);
                 error = "读取 UnityPlayer.dll 失败：" + ex.Message;
                 DiagLogger.LogUnityInspection(unityVersion, isVerifiedVersion, false, 0, error);
                 return false;
             }
             catch (Exception ex)
             {
-                InvalidateScanCache(normalizedPath);
                 error = "读取 UnityPlayer.dll 发生异常：" + ex.Message;
                 DiagLogger.LogUnityInspection(unityVersion, isVerifiedVersion, false, 0, error);
                 return false;
@@ -1806,14 +1609,7 @@ namespace PetitPlanetFpsUnlocker
             bool peOk = ResolveFpsRvaFromBytes(data, out fpsRva, out imageSize, out error);
             DiagLogger.LogUnityInspection(unityVersion, isVerifiedVersion, peOk, fpsRva, error);
 
-            if (!peOk)
-            {
-                InvalidateScanCache(normalizedPath);
-                return false;
-            }
-
-            StoreCachedScan(normalizedPath, fileSize, lastWriteTicks, fpsRva, imageSize, unityVersion, isVerifiedVersion);
-            return true;
+            return peOk;
         }
 
         /// <summary>
@@ -1822,6 +1618,14 @@ namespace PetitPlanetFpsUnlocker
         /// </summary>
         public static bool ResolveFpsRvaFromBytes(byte[] data, out uint fpsRva, out uint imageSize, out string error)
         {
+            uint instruction;
+            return ResolveFpsRvaFromBytes(data, out fpsRva, out imageSize, out instruction, out error);
+        }
+
+        internal static bool ResolveFpsRvaFromBytes(byte[] data, out uint fpsRva, out uint imageSize,
+            out uint instruction, out string error)
+        {
+            instruction = 0;
             fpsRva = 0;
             imageSize = 0;
             error = null;
@@ -2037,6 +1841,7 @@ namespace PetitPlanetFpsUnlocker
                 return false;
             }
 
+            instruction = (uint)matchRvaU;
             fpsRva = candidateRva;
             imageSize = parsedImageSize;
             return true;
@@ -2343,6 +2148,7 @@ namespace PetitPlanetFpsUnlocker
 
         private void CloseTrackedProcessHandleLocked()
         {
+            _retrySession = null;
             if (_trackedProcessHandle != IntPtr.Zero)
             {
                 IntPtr h = _trackedProcessHandle;
@@ -2353,7 +2159,8 @@ namespace PetitPlanetFpsUnlocker
 
         public bool CheckTrackedProcessExited()
         {
-            IntPtr trackedHandle;
+            ProcessCheckStatus status = ProcessCheckStatus.CheckFailed;
+            int checkErr = 0;
             uint pid;
             DateTime? startTimeUtc;
             long trackedEpoch;
@@ -2372,28 +2179,19 @@ namespace PetitPlanetFpsUnlocker
                 if (_state != EngineState.MonitoringError || (_lastTrackedPid == 0 && _trackedProcessHandle == IntPtr.Zero))
                     return true;
 
-                trackedHandle = _trackedProcessHandle;
                 pid = _lastTrackedPid;
                 startTimeUtc = _lastTrackedStartTimeUtc;
                 trackedEpoch = _nextSessionId;
+                if (_trackedProcessHandle != IntPtr.Zero)
+                {
+                    // Production uses WaitForSingleObject(handle, 0). All detach/close paths take this lock.
+                    status = _backend.CheckProcessStatus(_trackedProcessHandle, out checkErr);
+                    if (status == ProcessCheckStatus.Running || checkErr == NativeMethods.ERROR_ACCESS_DENIED) return false;
+                }
+                else return false; // No original wait object: the session cannot be confirmed exited.
             }
 
-            ProcessCheckStatus status = ProcessCheckStatus.CheckFailed;
-            int checkErr = 0;
-
-            // Priority 1: Check original kernel process handle directly (immune to PID reuse)
-            if (trackedHandle != IntPtr.Zero)
-            {
-                status = _backend.CheckProcessStatus(trackedHandle, out checkErr);
-                if (status == ProcessCheckStatus.Running)
-                    return false;
-
-                if (status == ProcessCheckStatus.CheckFailed)
-                    DiagLogger.LogWarning("Process", string.Format("Tracked handle status check failed (PID={0}, Win32={1}).", pid, checkErr));
-            }
-
-            // Priority 2: If original handle unavailable or CheckFailed, verify BOTH PID and StartTimeUtc.
-            // NEVER degrade to PID-only checks when StartTimeUtc is missing.
+            // PID + creation time may corroborate a failed wait, but cannot authorize an exit event.
             if (status != ProcessCheckStatus.Exited)
             {
                 if (!startTimeUtc.HasValue)
@@ -2402,6 +2200,12 @@ namespace PetitPlanetFpsUnlocker
                 status = _backend.CheckProcessStatusByPid(pid, startTimeUtc, out checkErr);
                 if (status != ProcessCheckStatus.Exited)
                     return false;
+                lock (_stateLock)
+                {
+                    if (_isDisposed || _nextSessionId != trackedEpoch || _trackedProcessHandle == IntPtr.Zero ||
+                        _backend.CheckProcessStatus(_trackedProcessHandle, out checkErr) != ProcessCheckStatus.Exited)
+                        return false;
+                }
             }
 
             bool fireEvents = false;
@@ -2414,11 +2218,13 @@ namespace PetitPlanetFpsUnlocker
                     _nextSessionId == trackedEpoch &&
                     _activeSessionId == 0)
                 {
+                    _retrySession = null;
                     handleToClose = _trackedProcessHandle;
                     _trackedProcessHandle = IntPtr.Zero;
                     _lastTrackedPid = 0;
                     _lastTrackedStartTimeUtc = null;
                     _state = EngineState.GameExited;
+                    CloseAfterExit = _closeWhenTrackedExits;
                     fireEvents = true;
                 }
             }
@@ -2432,7 +2238,7 @@ namespace PetitPlanetFpsUnlocker
                 RaiseFinalExitEventsIfNoNewSession(trackedEpoch, EngineState.GameExited, true, "游戏已退出，等待下次启动。");
             }
 
-            return true;
+            return fireEvents;
         }
 
         private void RaiseFinalExitEventsIfNoNewSession(long sessionEpoch, EngineState expectedState, bool fireGameExited, string statusMessage)
@@ -2485,9 +2291,57 @@ namespace PetitPlanetFpsUnlocker
             out bool requiresConfirmation,
             out string error)
         {
+            var pending = Interlocked.Exchange(ref _pendingIdentity, null);
+            if (!userConfirmedUnverified || pending == null || pending.Path != gameExePath || pending.Arguments != launchArgs)
+            {
+                var options = Options;
+                pending = new Confirmation { Path = gameExePath, Arguments = launchArgs,
+                    Settings = options == null ? new AppConfig() : options.Snapshot() };
+            }
+            string promptIdentity;
+            bool ok = StartLaunchAttempt(gameExePath, launchArgs, pending.Identity, out promptIdentity, out error, pending.Settings);
+            requiresConfirmation = promptIdentity != null;
+            if (requiresConfirmation)
+            {
+                pending.Identity = promptIdentity;
+                Interlocked.Exchange(ref _pendingIdentity, pending);
+            }
+            return ok;
+        }
+
+        // The UI holds the identity that belongs to its own dialog. Every attempt
+        // releases its streams before control returns to the user.
+        internal bool StartLaunchAttempt(string gameExePath, string launchArgs, string approvedIdentity,
+            out string promptIdentity, out string error, AppConfig request = null, Func<bool> cancelled = null)
+        {
+            LaunchFiles files = null;
+            promptIdentity = null;
+            try
+            {
+                bool requiresConfirmation;
+                var settings = request ?? Options;
+                bool ok = StartGameAndUnlockCore(gameExePath, launchArgs, approvedIdentity,
+                    settings == null ? null : settings.Snapshot(), cancelled,
+                    ref files, out requiresConfirmation, out error);
+                if (requiresConfirmation && files != null) promptIdentity = files.Identity;
+                return ok;
+            }
+            finally { if (files != null) files.Dispose(); }
+        }
+
+        internal void CancelConfirmation()
+        {
+            Interlocked.Exchange(ref _pendingIdentity, null);
+        }
+
+        private bool StartGameAndUnlockCore(string gameExePath, string launchArgs, string approvedIdentity,
+            AppConfig request, Func<bool> cancelled,
+            ref LaunchFiles files, out bool requiresConfirmation, out string error)
+        {
             requiresConfirmation = false;
             error = null;
 
+            if (cancelled != null && cancelled()) { error = "已取消启动。"; return false; }
             bool checkMonitoringError = false;
             lock (_stateLock)
             {
@@ -2526,7 +2380,11 @@ namespace PetitPlanetFpsUnlocker
                 return false;
             }
 
-            // Perform path canonicalization, dual EXE+DLL Authenticode checks, and cached UnityPlayer.dll PE scan OUTSIDE _stateLock
+            string selectedPath;
+            if (!TryNormalizeGamePath(gameExePath, out selectedPath, out error))
+                return false;
+            if (!CheckNoRunningInstance(selectedPath, out error)) return false;
+
             string canonicalExePath;
             string gameDir;
             uint fpsRva;
@@ -2535,7 +2393,8 @@ namespace PetitPlanetFpsUnlocker
             bool isVerifiedUnity;
             if (!_backend.ValidateLaunchTarget(
                 gameExePath,
-                userConfirmedUnverified,
+                approvedIdentity,
+                out files,
                 out canonicalExePath,
                 out gameDir,
                 out fpsRva,
@@ -2548,26 +2407,15 @@ namespace PetitPlanetFpsUnlocker
                 return false;
             }
 
+            string imagePath = canonicalExePath;
             string commandLine;
-            if (!TryBuildCommandLine(canonicalExePath, launchArgs, out commandLine, out error))
-                return false;
-
-            string dupReason;
-            RunningInstanceCheckResult dupResult = _backend.CheckGameAlreadyRunning(canonicalExePath, out dupReason);
-            if (dupResult == RunningInstanceCheckResult.AlreadyRunning)
+            try
             {
-                error = dupReason;
-                DiagLogger.LogWarning("Process", "Launch blocked because game is already running.");
-                return false;
+                if (files != null) imagePath = files.GetLaunchPath();
             }
-            if (dupResult == RunningInstanceCheckResult.CheckFailed)
-            {
-                error = string.IsNullOrEmpty(dupReason)
-                    ? "无法枚举当前运行进程以确认是否已有游戏实例，为避免重复启动已中止。"
-                    : dupReason;
-                DiagLogger.LogError("Process", "Launch blocked because running-instance enumeration failed.");
+            catch (IOException ex) { error = ex.Message; return false; }
+            if (!TryBuildCommandLine(imagePath, launchArgs, out commandLine, out error))
                 return false;
-            }
 
             EngineState previousState = EngineState.Idle;
             lock (_stateLock)
@@ -2602,144 +2450,57 @@ namespace PetitPlanetFpsUnlocker
                 _state = EngineState.Launching;
             }
 
-            RaiseStateChanged(EngineState.Launching);
-
-            IntPtr procHandle;
+            IntPtr procHandle = IntPtr.Zero;
             uint pid;
-            DateTime? startTimeUtc;
-            int startTimeWin32Err;
-            int createWin32Err;
-            if (!_backend.CreateProcess(
-                canonicalExePath,
-                commandLine,
-                gameDir,
-                out procHandle,
-                out pid,
-                out startTimeUtc,
-                out startTimeWin32Err,
-                out createWin32Err,
-                out error))
-            {
-                bool notifyRestore = false;
-                lock (_stateLock)
-                {
-                    if (_state == EngineState.Launching)
-                    {
-                        _state = _isDisposed ? EngineState.Disposed : previousState;
-                        notifyRestore = !_isDisposed;
-                    }
-                }
-                if (notifyRestore)
-                    RaiseStateChanged(previousState);
-
-                DiagLogger.LogProcessLifecycle("LaunchFailed", 0, error, createWin32Err);
-                return false;
-            }
-
-            // Wrap ALL post-CreateProcess session/event/thread construction in try/catch so any failure
-            // closes procHandle, disposes created events, restores previousState, and logs cleanly.
-            ManualResetEvent stopEvent = null;
-            AutoResetEvent fpsChangedEvent = null;
-            MonitoringSession session = null;
+            MonitoringSession session;
             bool started = false;
             try
             {
-                stopEvent = new ManualResetEvent(false);
-                fpsChangedEvent = new AutoResetEvent(false);
-
-                session = new MonitoringSession
-                {
-                    Id = Interlocked.Increment(ref _nextSessionId),
-                    StopEvent = stopEvent,
-                    FpsChangedEvent = fpsChangedEvent,
-                    ProcessHandle = procHandle,
-                    ProcessId = pid,
-                    ProcessStartTimeUtc = startTimeUtc,
-                    StartTimeWin32Error = startTimeWin32Err,
-                    FpsRva = fpsRva,
-                    ExpectedImageSize = expectedImageSize,
-                    StopRequested = false
-                };
-
-                var worker = new Thread(() => WorkerLoop(session))
-                {
-                    IsBackground = true,
-                    Name = "FpsUnlockerWorker"
-                };
-                session.WorkerThread = worker;
-
-                Action preStartHook = BeforeSessionStartForTest;
-                if (preStartHook != null)
-                    preStartHook();
-
+                RaiseStateChanged(EngineState.Launching);
+                if (!CheckNoRunningInstance(canonicalExePath, out error)) return false;
+                if (files != null) files.CheckNames();
                 lock (_stateLock)
                 {
-                    if (_isDisposed || _state == EngineState.Disposing || _state == EngineState.Disposed)
-                    {
-                        error = "解锁引擎已释放，无法启动。";
-                    }
-                    else
-                    {
-                        CloseTrackedProcessHandleLocked();
-                        _currentSession = session;
-                        _activeSessionId = session.Id;
-                        _activeFpsRva = fpsRva;
-                        _lastTrackedPid = 0;
-                        _lastTrackedStartTimeUtc = null;
-                        LastStopEventForTest = session.StopEvent;
-                        LastFpsChangedEventForTest = session.FpsChangedEvent;
-                        _state = EngineState.Initializing;
-
-                        worker.Start();
-                        started = true;
-                    }
+                    if (_isDisposed || (cancelled != null && cancelled())) { error = "已取消启动。"; return false; }
                 }
+                DateTime? startTimeUtc;
+                int timeError, createError;
+                if (!_backend.CreateProcess(imagePath, commandLine, files != null ? files.GetWorkingDirectory() : gameDir,
+                    out procHandle, out pid, out startTimeUtc, out timeError, out createError, out error))
+                {
+                    DiagLogger.LogProcessLifecycle("LaunchFailed", 0, error, createError);
+                    return false;
+                }
+                session = new MonitoringSession
+                {
+                    Options = request, Cancelled = cancelled,
+                    ProcessHandle = procHandle, ProcessId = pid, ProcessStartTimeUtc = startTimeUtc,
+                    StartTimeWin32Error = timeError, Files = files, GamePath = canonicalExePath,
+                    Identity = files != null ? files.Identity : null, FpsRva = fpsRva, ExpectedImageSize = expectedImageSize
+                };
+                started = StartMonitoringSession(session, null, out error);
+                if (!started) return false;
+                files = null; // The running worker owns both the process and the files.
             }
             catch (Exception ex)
             {
-                lock (_stateLock)
-                {
-                    if (session != null && _currentSession != null && _currentSession.Id == session.Id)
-                    {
-                        _currentSession = null;
-                        _activeSessionId = 0;
-                        _activeFpsRva = 0;
-                    }
-                    if (_state == EngineState.Launching || _state == EngineState.Initializing)
-                        _state = _isDisposed ? EngineState.Disposed : previousState;
-                }
-                error = "初始化后台监控会话失败：" + ex.Message;
-                DiagLogger.LogException("Thread", "StartGameAndUnlock.SessionInit", ex);
-            }
-
-            if (!started)
-            {
-                if (stopEvent != null)
-                {
-                    try { stopEvent.Dispose(); } catch { }
-                }
-                if (fpsChangedEvent != null)
-                {
-                    try { fpsChangedEvent.Dispose(); } catch { }
-                }
-                _backend.CloseProcessHandle(procHandle);
-
-                bool notifyRestore = false;
-                lock (_stateLock)
-                {
-                    if (_state == EngineState.Launching)
-                    {
-                        _state = _isDisposed ? EngineState.Disposed : previousState;
-                        notifyRestore = !_isDisposed;
-                    }
-                    else if (!_isDisposed && _state == previousState)
-                    {
-                        notifyRestore = true;
-                    }
-                }
-                if (notifyRestore)
-                    RaiseStateChanged(previousState);
+                error = "核对文件或启动监控失败：" + ex.Message;
+                DiagLogger.LogException("Process", "Launch", ex);
                 return false;
+            }
+            finally
+            {
+                if (!started)
+                {
+                    if (procHandle != IntPtr.Zero) _backend.CloseProcessHandle(procHandle);
+                    bool restore;
+                    lock (_stateLock)
+                    {
+                        restore = !_isDisposed && _state == EngineState.Launching;
+                        if (restore) _state = previousState;
+                    }
+                    if (restore) RaiseStateChanged(previousState);
+                }
             }
 
             DiagLogger.LogProcessLifecycle(
@@ -2766,12 +2527,282 @@ namespace PetitPlanetFpsUnlocker
             return true;
         }
 
+        private bool CheckNoRunningInstance(string selectedPath, out string error)
+        {
+            RunningInstanceCheckResult result = _backend.CheckGameAlreadyRunning(selectedPath, out error);
+            if (result == RunningInstanceCheckResult.NotRunning) return true;
+            if (string.IsNullOrEmpty(error)) error = "无法排除游戏已运行，已中止本次启动。";
+            DiagLogger.LogWarning("Process", error);
+            return false;
+        }
+
+        private bool StartMonitoringSession(MonitoringSession session, MonitoringSession retryFrom, out string error)
+        {
+            error = null;
+            bool started = false;
+            try
+            {
+                session.StopEvent = new ManualResetEvent(false);
+                session.FpsChangedEvent = new AutoResetEvent(false);
+                session.WorkerThread = new Thread(() => WorkerLoop(session)) { IsBackground = true, Name = "FpsUnlockerWorker" };
+                Action hook = BeforeSessionStartForTest;
+                if (hook != null) hook();
+
+                lock (_stateLock)
+                {
+                    if (_isDisposed || (session.Cancelled != null && session.Cancelled()) || (retryFrom == null ? _state != EngineState.Launching :
+                        _state != EngineState.MonitoringError || _retrySession != retryFrom))
+                    {
+                        error = "当前监控会话已变化。";
+                        return false;
+                    }
+                    if (retryFrom != null)
+                    {
+                        int winErr;
+                        if (_trackedProcessHandle == IntPtr.Zero || !session.ProcessStartTimeUtc.HasValue ||
+                            _backend.CheckProcessStatus(_trackedProcessHandle, out winErr) != ProcessCheckStatus.Running)
+                        {
+                            error = "无法确认此前启动的游戏仍在运行。";
+                            return false;
+                        }
+                        session.ProcessHandle = _trackedProcessHandle;
+                    }
+                    session.Id = _nextSessionId + 1;
+                    session.WorkerThread.Start();
+                    started = true;
+                    _nextSessionId = session.Id;
+                    if (retryFrom != null) _trackedProcessHandle = IntPtr.Zero; // ownership transferred, never reopen by PID
+                    CloseTrackedProcessHandleLocked();
+                    _lastTrackedPid = 0;
+                    _lastTrackedStartTimeUtc = null;
+                    CloseAfterExit = false;
+                    _displayStatus = null;
+                    _currentSession = session;
+                    _activeSessionId = session.Id;
+                    _activeFpsRva = session.FpsRva;
+                    LastStopEventForTest = session.StopEvent;
+                    LastFpsChangedEventForTest = session.FpsChangedEvent;
+                    _state = EngineState.Initializing;
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = "初始化后台监控会话失败：" + ex.Message;
+                DiagLogger.LogException("Thread", "StartMonitoringSession", ex);
+                return false;
+            }
+            finally
+            {
+                if (!started)
+                {
+                    if (session.StopEvent != null) session.StopEvent.Dispose();
+                    if (session.FpsChangedEvent != null) session.FpsChangedEvent.Dispose();
+                }
+            }
+        }
+
+        internal uint ActivePid
+        {
+            get { lock (_stateLock) return _currentSession == null ? 0 : _currentSession.ProcessId; }
+        }
+
+        internal string ActiveGameKey
+        {
+            get
+            {
+                lock (_stateLock)
+                {
+                    if (_currentSession == null || !_currentSession.ProcessStartTimeUtc.HasValue) return null;
+                    return _currentSession.ProcessId + "/" + _currentSession.ProcessStartTimeUtc.Value.ToFileTimeUtc();
+                }
+            }
+        }
+
+        internal bool IsAttached
+        {
+            get { lock (_stateLock) return _currentSession != null && _currentSession.Attached; }
+        }
+
+        internal bool Attach(GameCandidate candidate, string selectedPath, bool automatic, string approval,
+            out string promptIdentity, out string error, Func<bool> cancelled = null, AppConfig request = null)
+        {
+            var settings = request ?? Options;
+            request = settings == null ? null : settings.Snapshot();
+            promptIdentity = null;
+            error = "无法接管当前进程。";
+            if (cancelled != null && cancelled()) return false;
+            var attachTime = Stopwatch.StartNew();
+            if (candidate == null || candidate.Created <= 0 || candidate.Pid == 0) return false;
+            EngineState previous;
+            lock (_stateLock)
+            {
+                if (_isDisposed || IsRunning || _state == EngineState.Launching || _state == EngineState.MonitoringError)
+                {
+                    error = "已有监控会话，请先停止管理。";
+                    return false;
+                }
+                previous = _state;
+                _state = EngineState.Launching;
+            }
+            LaunchFiles files = null;
+            IntPtr handle = IntPtr.Zero;
+            bool started = false;
+            try
+            {
+                string path, dir, version;
+                bool verified, prompt;
+                uint rva, size;
+                if (automatic)
+                {
+                    approval = null;
+                    string source;
+                    if (!GameDiscovery.CheckLauncher(candidate, out source))
+                    {
+                        error = "未能验证启动器来源，请手动核实后接管。";
+                        return false;
+                    }
+                    RaiseStatus(source, false);
+                    selectedPath = GameDiscovery.FindInstallation();
+                    if (selectedPath == null) { error = "未识别到可信的游戏安装目录。"; return false; }
+                }
+                if (cancelled != null && cancelled()) return false;
+                ModuleResult openFailure;
+                handle = GameDiscovery.OpenCandidate(candidate, out openFailure);
+                if (handle == IntPtr.Zero)
+                {
+                    openFailure.Log(automatic ? "AutoAttach" : "Attach", "Admission", attachTime.ElapsedMilliseconds,
+                        0, "Unknown", "Rejected");
+                    error = openFailure.Message;
+                    return false;
+                }
+                if (!ValidateProtectedTarget(selectedPath, approval, out files, out path, out dir,
+                    out rva, out size, out version, out verified, out prompt, out error))
+                {
+                    if (!automatic && prompt && files != null) promptIdentity = files.Identity;
+                    return false;
+                }
+                // No pre-launch protection is implied for an existing process. Check its
+                // main image and loaded code against today's pinned files before adoption.
+                if (cancelled != null && cancelled()) return false;
+                var query = _backend.QueryModule(handle, candidate.Pid, ExpectedUnityDllFileName);
+                if (query.State == ModuleState.Found && (query.Size != size || !files.MatchesProcess(handle) ||
+                    !files.MatchesModule(handle, query.Base)))
+                    query = files.Failure.State != ModuleState.Unknown ? files.Failure :
+                        ModuleResult.Fail(ModuleState.IdentityFailed, "Attach/Images");
+                if (query.State == ModuleState.Found && !GameDiscovery.IsCurrent(handle, candidate.Pid, candidate.Created, out openFailure))
+                    query = openFailure;
+                if (query.State != ModuleState.Found)
+                {
+                    int checkError;
+                    var status = _backend.CheckProcessStatus(handle, out checkError);
+                    string mode = automatic ? "AutoAttach" : "Attach";
+                    query.Log(mode, "Admission", attachTime.ElapsedMilliseconds, 0, status.ToString(), "Rejected");
+                    error = query.Message;
+                    if (status == ProcessCheckStatus.CheckFailed)
+                    {
+                        var failure = ModuleResult.Fail(ModuleState.CheckFailed, "WaitForSingleObject", checkError);
+                        failure.Log(mode, "Admission", attachTime.ElapsedMilliseconds, 0, status.ToString(), "Rejected");
+                        error += " " + failure.Message;
+                    }
+                    return false;
+                }
+                files.CheckNames();
+                var session = new MonitoringSession
+                {
+                    Options = request, Cancelled = cancelled, Attached = true, Automatic = automatic, ProcessHandle = handle, ProcessId = candidate.Pid,
+                    ProcessStartTimeUtc = DateTime.FromFileTimeUtc(candidate.Created),
+                    GamePath = path, Files = files, Identity = files.Identity, FpsRva = rva, ExpectedImageSize = size
+                };
+                started = StartMonitoringSession(session, null, out error);
+                if (started) RaiseStateChangedIfSessionActive(session.Id, EngineState.Initializing);
+                return started;
+            }
+            catch (Exception ex) { error = "接管失败：" + ex.Message; return false; }
+            finally
+            {
+                if (!started)
+                {
+                    if (handle != IntPtr.Zero) NativeMethods.CloseHandle(handle);
+                    if (files != null) files.Dispose();
+                    lock (_stateLock) if (!_isDisposed && _state == EngineState.Launching) _state = previous;
+                }
+            }
+        }
+
+        internal bool CanRetryMonitoring
+        {
+            get
+            {
+                lock (_stateLock)
+                    return !_isDisposed && _state == EngineState.MonitoringError && _retrySession != null &&
+                        _trackedProcessHandle != IntPtr.Zero && _lastTrackedStartTimeUtc.HasValue;
+            }
+        }
+
+        public bool RetryMonitoring(out string error)
+        {
+            MonitoringSession old;
+            lock (_stateLock)
+            {
+                if (!CanRetryMonitoring)
+                {
+                    error = "无法确认原游戏进程身份，不能恢复监控。";
+                    return false;
+                }
+                old = _retrySession;
+            }
+            LaunchFiles files = null;
+            try
+            {
+                uint rva, size;
+                string path, dir, version;
+                bool verified, prompt;
+                if (!_backend.ValidateLaunchTarget(old.GamePath, old.Identity, out files, out path, out dir,
+                    out rva, out size, out version, out verified, out prompt, out error))
+                    return false;
+                // Recheck launch-path compatibility against the newly verified files.
+                if (files != null) files.GetLaunchPath();
+                if (rva != old.FpsRva || size != old.ExpectedImageSize)
+                {
+                    error = "游戏文件的扫描结果已改变，不能恢复监控。";
+                    return false;
+                }
+                var session = new MonitoringSession
+                {
+                    GamePath = path, Identity = old.Identity, Files = files, FpsRva = rva, ExpectedImageSize = size,
+                    Options = old.Options, Attached = old.Attached, Automatic = old.Automatic, ProcessId = old.ProcessId, ProcessStartTimeUtc = old.ProcessStartTimeUtc
+                };
+                if (!StartMonitoringSession(session, old, out error)) return false;
+                files = null;
+                RaiseStateChangedIfSessionActive(session.Id, EngineState.Initializing);
+                return true;
+            }
+            catch (IOException ex) { error = ex.Message; return false; }
+            finally { if (files != null) files.Dispose(); }
+        }
+
+        private string IdentityStop(MonitoringSession session, string stage, out int error)
+        {
+            var failure = session.Files != null ? session.Files.Failure : new ModuleResult();
+            if (failure.State == ModuleState.Unknown) failure = ModuleResult.Fail(ModuleState.IdentityFailed, stage);
+            error = failure.Error;
+            session.Denied = failure.State == ModuleState.AccessDenied;
+            failure.Log(session.Mode, stage, RuntimeMs(session), 0, "Unverified", "Stop");
+            return failure.Message;
+        }
+
         private void WorkerLoop(MonitoringSession session)
         {
             SessionEndReason endReason = SessionEndReason.MonitoringError;
             string failureReason = null;
             int failureWin32 = 0;
             bool handleInvalidated = false;
+            DisplayManager display = null;
+            int windowAttempts = 0;
+            WindowVisibilityTracker tracker = null;
+            var elapsed = Stopwatch.StartNew();
+            bool restored = true;
 
             try
             {
@@ -2809,15 +2840,34 @@ namespace PetitPlanetFpsUnlocker
                         handleInvalidated = true;
                         endReason = SessionEndReason.MonitoringError;
                         failureWin32 = waitExitWin32;
-                        failureReason = FormatProcessCheckError(waitExitWin32);
+                        var check = ModuleResult.Fail(ModuleState.CheckFailed, "WaitForSingleObject", waitExitWin32);
+                        check.Log(session.Mode, "Startup", RuntimeMs(session), 0, "CheckFailed", "Stop");
+                        failureReason = check.Message;
                         RaiseStatusIfSessionActive(session.Id, failureReason, true);
                     }
                     else
                     {
                         endReason = SessionEndReason.MonitoringError;
-                        failureReason = "等待 UnityPlayer.dll 加载超时，无法应用帧率解锁。";
+                        failureWin32 = session.LastQuery.Error;
+                        failureReason = session.LastQuery.Message;
+                        if (failureWin32 == 299) failureReason += " 启动时模块信息读取不完整，未继续重试。请确认游戏状态。";
                         RaiseStatusIfSessionActive(session.Id, failureReason, true);
                     }
+                    return;
+                }
+
+                // Wait for loader initialization before enumerating the main image.
+                if (session.Files != null && !session.Files.MatchesProcess(session.ProcessHandle))
+                {
+                    failureReason = IdentityStop(session, "Startup/EXE", out failureWin32);
+                    RaiseStatusIfSessionActive(session.Id, failureReason, true);
+                    return;
+                }
+
+                if (session.Files != null && !session.Files.MatchesModule(session.ProcessHandle, unityBase))
+                {
+                    failureReason = IdentityStop(session, "Startup/DLL", out failureWin32);
+                    RaiseStatusIfSessionActive(session.Id, failureReason, true);
                     return;
                 }
 
@@ -2868,18 +2918,25 @@ namespace PetitPlanetFpsUnlocker
                     return;
                 }
 
+                if (session.Options != null && session.Options.ReduceBackground)
+                {
+                    tracker = new WindowVisibilityTracker(session.ProcessId, session.Id, session.FpsChangedEvent);
+                    Tracker = tracker;
+                }
                 RaiseStateChangedIfSessionActive(session.Id, EngineState.Monitoring);
 
                 IntPtr initialUnityBase = unityBase;
                 uint initialUnitySize = unityModuleSize;
                 int lastAppliedFps = -999;
                 int consecutiveReadErrors = 0;
-                int consecutiveWriteErrors = 0;
                 int consecutiveInvalidValues = 0;
                 WaitHandle[] waitHandles = new WaitHandle[] { session.StopEvent, session.FpsChangedEvent };
 
                 while (!session.StopRequested && !session.StopEvent.WaitOne(0))
                 {
+                    Interlocked.Increment(ref MonitorPasses);
+                    if (tracker != null)
+                        Interlocked.Exchange(ref LastVisibilityWork, Stopwatch.GetTimestamp());
                     int procCheckErr;
                     ProcessCheckStatus procStatus = _backend.CheckProcessStatus(session.ProcessHandle, out procCheckErr);
                     if (procStatus == ProcessCheckStatus.Exited)
@@ -2893,44 +2950,36 @@ namespace PetitPlanetFpsUnlocker
                         handleInvalidated = true;
                         endReason = SessionEndReason.MonitoringError;
                         failureWin32 = procCheckErr;
-                        failureReason = FormatProcessCheckError(procCheckErr);
+                        var check = ModuleResult.Fail(ModuleState.CheckFailed, "WaitForSingleObject", procCheckErr);
+                        check.Log(session.Mode, "Runtime", RuntimeMs(session), 0, "CheckFailed", "Stop");
+                        failureReason = check.Message;
                         RaiseStatusIfSessionActive(session.Id, failureReason, true);
                         return;
                     }
 
-                    IntPtr curBase;
-                    uint curSize;
-                    if (!_backend.TryGetModuleInfo(session.ProcessHandle, session.ProcessId, ExpectedUnityDllFileName, out curBase, out curSize))
+                    var result = QuerySession(session, false, out procStatus, out procCheckErr);
+                    if (result.State != ModuleState.Found)
                     {
-                        ProcessCheckStatus afterModStatus = _backend.CheckProcessStatus(session.ProcessHandle, out procCheckErr);
-                        if (afterModStatus == ProcessCheckStatus.Exited)
+                        if (procStatus == ProcessCheckStatus.Exited)
                         {
                             endReason = SessionEndReason.ConfirmedGameExit;
                             RaiseStatusIfSessionActive(session.Id, "游戏已退出，等待下次启动。", false);
                             return;
                         }
-
-                        if (afterModStatus == ProcessCheckStatus.CheckFailed)
-                        {
-                            handleInvalidated = true;
-                            failureWin32 = procCheckErr;
-                            failureReason = FormatProcessCheckError(procCheckErr);
-                        }
-                        else
-                        {
-                            failureReason = "运行期间无法定位 UnityPlayer.dll 模块，已停止写入。";
-                        }
-
-                        endReason = SessionEndReason.MonitoringError;
-                        DiagLogger.LogRuntimeModule(0, 0, "MissingWhileRunning");
+                        handleInvalidated = procStatus == ProcessCheckStatus.CheckFailed;
+                        failureWin32 = result.Error;
+                        failureReason = result.Message;
                         RaiseStatusIfSessionActive(session.Id, failureReason, true);
                         return;
                     }
-
-                    if (curBase != initialUnityBase || curSize != initialUnitySize)
+                    IntPtr curBase = result.Base;
+                    uint curSize = result.Size;
+                    if (curBase != initialUnityBase || curSize != initialUnitySize ||
+                        (session.Files != null && (!session.Files.MatchesProcess(session.ProcessHandle) ||
+                            !session.Files.MatchesModule(session.ProcessHandle, curBase))))
                     {
                         endReason = SessionEndReason.MonitoringError;
-                        failureReason = "检测到 UnityPlayer.dll 模块基址或大小发生变化（模块重载），已停止写入。";
+                        failureReason = IdentityStop(session, "Runtime/Images", out failureWin32);
                         DiagLogger.LogRuntimeModule((ulong)curBase.ToInt64(), curSize, "ReloadedMismatch");
                         RaiseStatusIfSessionActive(session.Id, failureReason, true);
                         return;
@@ -2947,7 +2996,71 @@ namespace PetitPlanetFpsUnlocker
                         return;
                     }
 
+                    if (session.Files != null && !session.Files.CanAccessTarget(session.ProcessHandle, curBase, fpsAddr))
+                    {
+                        failureReason = IdentityStop(session, "Runtime/Target", out failureWin32);
+                        RaiseStatusIfSessionActive(session.Id, failureReason, true);
+                        return;
+                    }
+
+                    if (session.Options != null && session.Files != null && display == null && windowAttempts < 60 &&
+                        (session.Options.WindowMode != WindowMode.Unchanged || session.Options.ChangeDesktop || session.Options.Priority != 0))
+                    {
+                        try
+                        {
+                            windowAttempts++;
+                            long start = session.ProcessStartTimeUtc.Value.ToFileTimeUtc();
+                            IntPtr hwnd = DisplayManager.GameWindow(session.ProcessId, start);
+                            if (hwnd != IntPtr.Zero && !DisplayManager.IsIconic(hwnd))
+                            {
+                                display = new DisplayManager();
+                                string status = display.Apply(session.Options, session.ProcessId, start, session.ProcessHandle, hwnd, session.Attached);
+                                ReportDisplay(session.Id, status, false);
+                            }
+                            else if (windowAttempts == 60) ReportDisplay(session.Id, "未找到可管理的游戏窗口。", true);
+                        }
+                        catch (Exception ex)
+                        {
+                            windowAttempts = 60;
+                            string recovery = display == null ? null : display.Restore(session.ProcessHandle);
+                            ReportDisplay(session.Id, "显示设置未应用：" + ex.Message + recovery, true);
+                        }
+                    }
+
+                    if (display != null)
+                    {
+                        try
+                        {
+                            string change = display.RefreshTopology(elapsed.ElapsedMilliseconds);
+                            if (change != null) ReportDisplay(session.Id, change, false);
+                        }
+                        catch (Exception ex)
+                        {
+                            string recovery = display.Restore(session.ProcessHandle);
+                            ReportDisplay(session.Id, "窗口调整失败：" + ex.Message + recovery, true);
+                        }
+                    }
+
                     int desiredFps = TargetFps;
+                    if (tracker != null)
+                    {
+                        // Visibility never authorizes access. Bind a reduction to the original process.
+                        if (session.Files != null && tracker.State == WindowVisibility.NotVisible)
+                        {
+                            ModuleResult identity;
+                            if (!GameDiscovery.IsCurrent(session.ProcessHandle, session.ProcessId,
+                                session.ProcessStartTimeUtc.Value.ToFileTimeUtc(), out identity))
+                            {
+                                failureReason = identity.Message;
+                                failureWin32 = identity.Error;
+                                identity.Log(session.Mode,"Visibility",RuntimeMs(session),0,"Unverified","Stop");
+                                if (identity.State == ModuleState.Exited) endReason = SessionEndReason.ConfirmedGameExit;
+                                RaiseStatusIfSessionActive(session.Id, failureReason, true);
+                                return;
+                            }
+                        }
+                        desiredFps = Occlusion.Limit(desiredFps, session.Options.BackgroundFps, tracker.State);
+                    }
                     if (!AppConfig.IsValidFps(desiredFps))
                     {
                         endReason = SessionEndReason.MonitoringError;
@@ -2985,6 +3098,39 @@ namespace PetitPlanetFpsUnlocker
 
                             if (currentVal != desiredFps)
                             {
+                                if (session.StopRequested || session.StopEvent.WaitOne(0))
+                                {
+                                    endReason = SessionEndReason.UserStopped;
+                                    return;
+                                }
+                                ModuleResult pidFailure;
+                                if (session.Files != null && !GameDiscovery.IsCurrent(session.ProcessHandle, session.ProcessId,
+                                    session.ProcessStartTimeUtc.Value.ToFileTimeUtc(), out pidFailure))
+                                {
+                                    failureWin32 = pidFailure.Error;
+                                    failureReason = pidFailure.Message;
+                                    pidFailure.Log(session.Mode, "BeforeWrite", RuntimeMs(session), 0, "Unverified", "Stop");
+                                    if (pidFailure.State == ModuleState.Exited) endReason = SessionEndReason.ConfirmedGameExit;
+                                    RaiseStatusIfSessionActive(session.Id, failureReason, true);
+                                    return;
+                                }
+                                if (session.Files != null && (!session.Files.MatchesProcess(session.ProcessHandle) ||
+                                    !session.Files.MatchesModule(session.ProcessHandle, curBase) ||
+                                    !session.Files.CanAccessTarget(session.ProcessHandle, curBase, fpsAddr)))
+                                {
+                                    failureReason = IdentityStop(session, "BeforeWrite", out failureWin32);
+                                    RaiseStatusIfSessionActive(session.Id, failureReason, true);
+                                    return;
+                                }
+                                if (session.StopRequested || session.StopEvent.WaitOne(0))
+                                {
+                                    endReason = SessionEndReason.UserStopped;
+                                    return;
+                                }
+                                // A newer visibility or user request can arrive during image verification.
+                                int latest = TargetFps;
+                                if (tracker != null) latest = Occlusion.Limit(latest, session.Options.BackgroundFps, tracker.State);
+                                if (latest != desiredFps) continue;
                                 byte[] writeBuf = BitConverter.GetBytes(desiredFps);
                                 int bytesWritten;
                                 int writeErr;
@@ -2992,72 +3138,63 @@ namespace PetitPlanetFpsUnlocker
 
                                 if (writeOk && bytesWritten == 4)
                                 {
-                                    consecutiveWriteErrors = 0;
+                                    if (!_backend.ReadMemory(session.ProcessHandle, fpsAddr, readBuf, 4, out bytesRead, out readErr)
+                                        || bytesRead != 4 || BitConverter.ToInt32(readBuf, 0) != desiredFps)
+                                    {
+                                        failureWin32 = readErr;
+                                        failureReason = readErr == 5 ? ModuleResult.Fail(ModuleState.AccessDenied,
+                                            "ReadProcessMemory/Readback", readErr).Message : "写入帧率后回读不一致，已停止监控。";
+                                        RaiseStatusIfSessionActive(session.Id, failureReason, true);
+                                        return;
+                                    }
+                                    _effectiveFps = desiredFps;
                                     if (lastAppliedFps != desiredFps)
                                     {
                                         lastAppliedFps = desiredFps;
                                         RaiseStatusIfSessionActive(
                                             session.Id,
-                                            string.Format("已解锁 {0} FPS (UnityPlayer.dll + 0x{1:X})", desiredFps, session.FpsRva),
+                                            string.Format("{0}上限已核对为 {1} FPS", desiredFps < TargetFps ? "后台" : "帧率", desiredFps),
                                             false);
                                     }
                                 }
                                 else
                                 {
-                                    if (writeErr == NativeMethods.ERROR_INVALID_HANDLE)
+                                    ProcessCheckStatus afterWrite = _backend.CheckProcessStatus(session.ProcessHandle, out procCheckErr);
+                                    if (afterWrite == ProcessCheckStatus.Exited)
                                     {
-                                        ProcessCheckStatus afterWriteStatus = _backend.CheckProcessStatus(session.ProcessHandle, out procCheckErr);
-                                        if (afterWriteStatus == ProcessCheckStatus.Exited)
-                                        {
-                                            endReason = SessionEndReason.ConfirmedGameExit;
-                                            RaiseStatusIfSessionActive(session.Id, "游戏已退出，等待下次启动。", false);
-                                        }
-                                        else
-                                        {
-                                            handleInvalidated = true;
-                                            endReason = SessionEndReason.MonitoringError;
-                                            failureWin32 = writeErr;
-                                            failureReason = FormatMemoryError("写入帧率失败", writeErr);
-                                            RaiseStatusIfSessionActive(session.Id, failureReason, true);
-                                        }
+                                        endReason = SessionEndReason.ConfirmedGameExit;
+                                        RaiseStatusIfSessionActive(session.Id, "游戏已退出，等待下次启动。", false);
                                         return;
                                     }
-
-                                    consecutiveWriteErrors++;
-                                    if (consecutiveWriteErrors >= MaxConsecutiveWriteErrors)
-                                    {
-                                        ProcessCheckStatus afterWriteStatus = _backend.CheckProcessStatus(session.ProcessHandle, out procCheckErr);
-                                        if (afterWriteStatus == ProcessCheckStatus.Exited)
-                                        {
-                                            endReason = SessionEndReason.ConfirmedGameExit;
-                                            RaiseStatusIfSessionActive(session.Id, "游戏已退出，等待下次启动。", false);
-                                            return;
-                                        }
-
-                                        if (afterWriteStatus == ProcessCheckStatus.CheckFailed)
-                                            handleInvalidated = true;
-
-                                        endReason = SessionEndReason.MonitoringError;
-                                        failureWin32 = writeErr;
-                                        failureReason = FormatMemoryError("写入帧率失败", writeErr);
-                                        RaiseStatusIfSessionActive(session.Id, failureReason, true);
-                                        return;
-                                    }
+                                    handleInvalidated = afterWrite == ProcessCheckStatus.CheckFailed ||
+                                        writeErr == NativeMethods.ERROR_INVALID_HANDLE;
+                                    failureWin32 = writeErr;
+                                    failureReason = writeErr == 5 ? ModuleResult.Fail(ModuleState.AccessDenied,
+                                        "WriteProcessMemory", writeErr).Message : FormatMemoryError("写入帧率失败", writeErr);
+                                    RaiseStatusIfSessionActive(session.Id, failureReason, true);
+                                    return;
                                 }
                             }
                             else if (lastAppliedFps != desiredFps)
                             {
-                                consecutiveWriteErrors = 0;
+                                _effectiveFps = desiredFps;
                                 lastAppliedFps = desiredFps;
                                 RaiseStatusIfSessionActive(
                                     session.Id,
-                                    string.Format("已解锁 {0} FPS (UnityPlayer.dll + 0x{1:X})", desiredFps, session.FpsRva),
+                                    string.Format("{0}上限已核对为 {1} FPS", desiredFps < TargetFps ? "后台" : "帧率", desiredFps),
                                     false);
                             }
                         }
                     }
                     else
                     {
+                        if (readErr == NativeMethods.ERROR_ACCESS_DENIED)
+                        {
+                            failureWin32 = readErr;
+                            failureReason = ModuleResult.Fail(ModuleState.AccessDenied, "ReadProcessMemory", readErr).Message;
+                            RaiseStatusIfSessionActive(session.Id, failureReason, true);
+                            return;
+                        }
                         if (readErr == NativeMethods.ERROR_INVALID_HANDLE)
                         {
                             ProcessCheckStatus afterReadStatus = _backend.CheckProcessStatus(session.ProcessHandle, out procCheckErr);
@@ -3147,6 +3284,34 @@ namespace PetitPlanetFpsUnlocker
             }
             finally
             {
+                if (tracker != null)
+                {
+                    tracker.Dispose();
+                    Tracker = null;
+                }
+                if (display != null)
+                {
+                    string recovery = display.Restore(session.ProcessHandle);
+                    if (recovery == null)
+                    {
+                        lock (_stateLock)
+                        {
+                            if (session.Id == _activeSessionId) _displayStatus = null;
+                        }
+                    }
+                    if (recovery != null)
+                    {
+                        restored = false;
+                        DiagLogger.LogWarning("Display", recovery);
+                        try { ReportDisplay(session.Id, recovery, true); }
+                        catch (Exception ex) { DiagLogger.LogException("Display", "Recovery notification", ex); }
+                    }
+                }
+                if (session.Files != null)
+                {
+                    session.Files.Dispose();
+                    session.Files = null;
+                }
                 bool fireGameExited = false;
                 EngineState? stateToNotify = null;
                 bool isCurrentActiveSession = false;
@@ -3164,6 +3329,7 @@ namespace PetitPlanetFpsUnlocker
                     if (isCurrentActiveSession)
                     {
                         _currentSession = null;
+                        _effectiveFps = 0;
                         _activeSessionId = 0;
                         _activeFpsRva = 0;
 
@@ -3187,6 +3353,7 @@ namespace PetitPlanetFpsUnlocker
                             _lastTrackedStartTimeUtc = null;
                             _state = EngineState.GameExited;
                             stateToNotify = EngineState.GameExited;
+                            CloseAfterExit = restored && session.Options != null && session.Options.AutoClose;
                             fireGameExited = true;
                             handleToClose = session.ProcessHandle;
                             session.ProcessHandle = IntPtr.Zero;
@@ -3197,6 +3364,7 @@ namespace PetitPlanetFpsUnlocker
                             CloseTrackedProcessHandleLocked();
                             if (session.ProcessHandle != IntPtr.Zero && !handleInvalidated)
                             {
+                                _retrySession = session.Denied || failureWin32 == 5 ? null : session;
                                 _trackedProcessHandle = session.ProcessHandle;
                                 session.ProcessHandle = IntPtr.Zero;
                             }
@@ -3206,6 +3374,7 @@ namespace PetitPlanetFpsUnlocker
                                 session.ProcessHandle = IntPtr.Zero;
                             }
 
+                            _closeWhenTrackedExits = restored && session.Options != null && session.Options.AutoClose;
                             _lastTrackedPid = session.ProcessId;
                             _lastTrackedStartTimeUtc = session.ProcessStartTimeUtc;
                             _state = EngineState.MonitoringError;
@@ -3254,6 +3423,67 @@ namespace PetitPlanetFpsUnlocker
             }
         }
 
+        private ModuleResult QuerySession(MonitoringSession session, bool loading, out ProcessCheckStatus status, out int processError)
+        {
+            string stage = loading ? "Startup" : "Runtime";
+            status = ProcessCheckStatus.Running;
+            processError = 0;
+            long start = RuntimeMs(session);
+            for (int retry = 0; ; retry++)
+            {
+                var result = _backend.QueryModule(session.ProcessHandle, session.ProcessId, ExpectedUnityDllFileName);
+                long now = RuntimeMs(session);
+                if (result.State == ModuleState.Found && retry == 0) return result;
+                if (result.State == ModuleState.AccessDenied) session.Denied = true;
+                status = _backend.CheckProcessStatus(session.ProcessHandle, out processError);
+                bool log = now >= session.NextRecoveryLog;
+                if (status != ProcessCheckStatus.Running)
+                {
+                    result.Log(session.Mode, stage, now, retry, status.ToString(), "Stop");
+                    var check = ModuleResult.Fail(status == ProcessCheckStatus.Exited ? ModuleState.Exited : ModuleState.CheckFailed,
+                        "WaitForSingleObject", processError);
+                    check.Log(session.Mode, stage, now, retry, status.ToString(), "Stop");
+                    return check;
+                }
+                if (retry > 0 && now - start >= 1000 && result.State == ModuleState.Found)
+                    result = ModuleResult.Fail(ModuleState.Timeout, result.Api);
+                if (result.State == ModuleState.Found)
+                {
+                    if (log) result.Log(session.Mode, stage, now, retry, "Running", "Revalidate");
+                    if (log) session.NextRecoveryLog = now + 30000;
+                    return result;
+                }
+                if (loading && result.State == ModuleState.Absent) return result;
+                // A freshly created process can report a successful, empty loader list.
+                // A running session or an attachment may never use that as a retry signal.
+                bool initializing = loading && !session.Attached && result.State == ModuleState.Empty;
+                if ((!initializing && result.State != ModuleState.Transient) || retry == 2 || now - start >= 900)
+                {
+                    result.Log(session.Mode, stage, now, retry, "Running", "Stop");
+                    return result;
+                }
+                if (log) result.Log(session.Mode, stage, now, retry, "Running", "Retry");
+                if (session.StopEvent.WaitOne(75) || session.StopRequested)
+                {
+                    result.Log(session.Mode, stage, RuntimeMs(session), retry, "Running", "Cancelled");
+                    return ModuleResult.Fail(ModuleState.Cancelled, result.Api);
+                }
+                status = _backend.CheckProcessStatus(session.ProcessHandle, out processError);
+                if (status != ProcessCheckStatus.Running)
+                {
+                    var check = ModuleResult.Fail(status == ProcessCheckStatus.Exited ? ModuleState.Exited : ModuleState.CheckFailed,
+                        "WaitForSingleObject", processError);
+                    check.Log(session.Mode, stage, RuntimeMs(session), retry, status.ToString(), "Stop");
+                    return check;
+                }
+                if (RuntimeMs(session) - start >= 1000)
+                {
+                    result.Log(session.Mode, stage, RuntimeMs(session), retry, "Running", "Timeout");
+                    return ModuleResult.Fail(ModuleState.Timeout, result.Api, result.Error);
+                }
+            }
+        }
+
         private bool WaitForUnityModule(
             MonitoringSession session,
             out IntPtr moduleBase,
@@ -3267,6 +3497,10 @@ namespace PetitPlanetFpsUnlocker
             exitWin32Error = 0;
 
             var sw = Stopwatch.StartNew();
+            // A newly created process may not yet have a loader list (observed
+            // ERROR_PARTIAL_COPY at t=0). Defer the first probe, never retry 299.
+            if (session.Files != null && !session.Attached && session.StopEvent.WaitOne(75))
+                return false;
             while (!session.StopRequested &&
                    !session.StopEvent.WaitOne(0) &&
                    sw.ElapsedMilliseconds < ModuleWaitTimeoutMs)
@@ -3285,13 +3519,32 @@ namespace PetitPlanetFpsUnlocker
                     return false;
                 }
 
-                if (_backend.TryGetModuleInfo(session.ProcessHandle, session.ProcessId, ExpectedUnityDllFileName, out moduleBase, out moduleSize))
+                var result = QuerySession(session, true, out exitStatus, out exitWin32Error);
+                session.LastQuery = result;
+                if (result.State == ModuleState.Found)
+                {
+                    moduleBase = result.Base;
+                    moduleSize = result.Size;
                     return true;
+                }
+                if (result.State != ModuleState.Absent) return false;
 
                 if (session.StopEvent.WaitOne(ModulePollIntervalMs))
                     return false;
             }
+            session.LastQuery = ModuleResult.Fail(ModuleState.Timeout, "WaitForUnityModule");
+            session.LastQuery.Log(session.Mode, "Startup", RuntimeMs(session), 0, "Running", "Timeout");
             return false;
+        }
+
+        private void ReportDisplay(long sessionId, string message, bool isError)
+        {
+            lock (_stateLock)
+            {
+                if (_isDisposed || sessionId == 0 || sessionId != _activeSessionId) return;
+                _displayStatus = message;
+            }
+            RaiseStatusIfSessionActive(sessionId, message, isError);
         }
 
         internal void RaiseStatusIfSessionActive(long sessionId, string message, bool isError)
@@ -3378,6 +3631,26 @@ namespace PetitPlanetFpsUnlocker
             }
         }
 
+        internal bool EndFailedManagement(out string key)
+        {
+            key = null;
+            lock (_stateLock)
+            {
+                if (_isDisposed || _state != EngineState.MonitoringError || _currentSession != null ||
+                    (_danglingWorker != null && _danglingWorker.IsAlive)) return false;
+                if (_lastTrackedStartTimeUtc.HasValue)
+                    key = _lastTrackedPid + "/" + _lastTrackedStartTimeUtc.Value.ToFileTimeUtc();
+                CloseTrackedProcessHandleLocked();
+                _retrySession = null;
+                _lastTrackedPid = 0;
+                _lastTrackedStartTimeUtc = null;
+                _closeWhenTrackedExits = CloseAfterExit = false;
+                _state = EngineState.UserStopped;
+            }
+            RaiseStateChanged(EngineState.UserStopped);
+            return true;
+        }
+
         public bool StopMonitoring()
         {
             MonitoringSession sessionToStop;
@@ -3426,6 +3699,7 @@ namespace PetitPlanetFpsUnlocker
                 {
                     _activeSessionId = 0;
                     _currentSession = null;
+                    _effectiveFps = 0;
                     _danglingWorker = threadToJoin;
                     _activeFpsRva = 0;
 
@@ -3464,6 +3738,7 @@ namespace PetitPlanetFpsUnlocker
             IntPtr trackedHandleToClose;
             lock (_stateLock)
             {
+                _retrySession = null;
                 trackedHandleToClose = _trackedProcessHandle;
                 _trackedProcessHandle = IntPtr.Zero;
                 _state = EngineState.Disposed;
@@ -3476,6 +3751,45 @@ namespace PetitPlanetFpsUnlocker
                 _backend.CloseProcessHandle(trackedHandleToClose);
         }
 
+        internal static bool ValidateProtectedTarget(string rawGameExePath, string approvedIdentity,
+            out LaunchFiles files, out string canonicalExePath, out string gameDir, out uint fpsRva,
+            out uint expectedImageSize, out string unityVersion, out bool isVerifiedUnityVersion,
+            out bool requiresConfirmation, out string error, IAuthenticodeVerifier verifier = null,
+            IBinaryContentInspector inspector = null, Action<string> beforeScan = null)
+        {
+            files = null;
+            gameDir = null;
+            fpsRva = expectedImageSize = 0;
+            unityVersion = string.Empty;
+            isVerifiedUnityVersion = requiresConfirmation = false;
+            if (!ValidateGameExecutablePath(rawGameExePath, out canonicalExePath, out error))
+                return false;
+            gameDir = Path.GetDirectoryName(canonicalExePath);
+            string dllPath = Path.Combine(gameDir, ExpectedUnityDllFileName);
+            try
+            {
+                // Caller owns files on every return, including a prompt or partial failure.
+                files = LaunchFiles.Open(canonicalExePath, dllPath);
+                TargetIdentityInfo exeInfo, dllInfo;
+                if (!VerifyLaunchBinariesInternal(rawGameExePath, approvedIdentity != null, verifier ?? files,
+                    inspector ?? files, out canonicalExePath, out dllPath, out exeInfo, out dllInfo,
+                    out requiresConfirmation, out error, files, approvedIdentity))
+                    return false;
+                if (beforeScan != null) beforeScan(dllPath);
+                if (!files.Scan(out fpsRva, out expectedImageSize, out error))
+                    return false;
+                unityVersion = !string.IsNullOrEmpty(dllInfo.ProductVersion) ? dllInfo.ProductVersion :
+                    (!string.IsNullOrEmpty(dllInfo.FileVersion) ? dllInfo.FileVersion : "未知版本");
+                isVerifiedUnityVersion = IsVerifiedUnityVersion(unityVersion);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = "无法确认启动文件身份：" + ex.Message;
+                return false;
+            }
+        }
+
         internal sealed class Win32ProcessBackend : IProcessBackend
         {
             public static readonly Win32ProcessBackend Instance = new Win32ProcessBackend();
@@ -3486,7 +3800,8 @@ namespace PetitPlanetFpsUnlocker
 
             public bool ValidateLaunchTarget(
                 string rawGameExePath,
-                bool userConfirmedUnverified,
+                string approvedIdentity,
+                out LaunchFiles files,
                 out string canonicalExePath,
                 out string gameDir,
                 out uint fpsRva,
@@ -3496,62 +3811,18 @@ namespace PetitPlanetFpsUnlocker
                 out bool requiresConfirmation,
                 out string error)
             {
-                canonicalExePath = null;
-                gameDir = null;
-                fpsRva = 0;
-                expectedImageSize = 0;
-                unityVersion = string.Empty;
-                isVerifiedUnityVersion = false;
-                requiresConfirmation = false;
-                error = null;
-
-                // Dual independent Authenticode + PE32+ verification on BOTH PetitPlanet.exe and UnityPlayer.dll
-                // MUST pass before running PE pattern scanning or CreateProcessW.
-                string canonicalUnityDllPath;
-                TargetIdentityInfo exeInfo;
-                TargetIdentityInfo dllInfo;
-                if (!VerifyLaunchBinaries(
-                    rawGameExePath,
-                    userConfirmedUnverified,
-                    out canonicalExePath,
-                    out canonicalUnityDllPath,
-                    out exeInfo,
-                    out dllInfo,
-                    out requiresConfirmation,
-                    out error))
-                {
-                    return false;
-                }
-
-                gameDir = Path.GetDirectoryName(canonicalExePath);
-                if (string.IsNullOrEmpty(gameDir))
-                {
-                    error = "无法解析游戏所在根目录。";
-                    return false;
-                }
-
-                if (!ResolveFpsRva(canonicalUnityDllPath, out fpsRva, out expectedImageSize, out unityVersion, out isVerifiedUnityVersion, out error))
-                    return false;
-
-                return true;
+                return ValidateProtectedTarget(rawGameExePath, approvedIdentity, out files, out canonicalExePath, out gameDir,
+                    out fpsRva, out expectedImageSize, out unityVersion, out isVerifiedUnityVersion, out requiresConfirmation, out error);
             }
 
             public RunningInstanceCheckResult CheckGameAlreadyRunning(string canonicalExePath, out string reason)
             {
                 reason = null;
 
-                string procName = "PetitPlanet";
-                try
-                {
-                    string nameWithoutExt = Path.GetFileNameWithoutExtension(canonicalExePath);
-                    if (!string.IsNullOrWhiteSpace(nameWithoutExt))
-                        procName = nameWithoutExt;
-                }
-                catch
-                {
-                    procName = "PetitPlanet";
-                }
-
+                string selected;
+                if (!ValidateGameExecutablePath(canonicalExePath, out selected, out reason))
+                    return RunningInstanceCheckResult.CheckFailed;
+                string procName = Path.GetFileNameWithoutExtension(selected);
                 Process[] processes;
                 try
                 {
@@ -3580,45 +3851,36 @@ namespace PetitPlanetFpsUnlocker
                             if (proc.HasExited)
                                 continue;
 
-                            string procPath = null;
-                            try
+                            var name = new StringBuilder(32768);
+                            int count = name.Capacity;
+                            using (var handle = NativeMethods.OpenProcess(0x1000, false, (uint)proc.Id))
                             {
-                                if (proc.MainModule != null)
-                                    procPath = proc.MainModule.FileName;
-                            }
-                            catch (Win32Exception)
-                            {
-                                // Access denied inspecting process module; treat existing PetitPlanet process as active
-                            }
-                            catch (InvalidOperationException)
-                            {
-                                continue;
-                            }
-
-                            if (!string.IsNullOrEmpty(procPath))
-                            {
-                                string normalizedProcPath = Path.GetFullPath(procPath);
-                                if (string.Equals(normalizedProcPath, canonicalExePath, StringComparison.OrdinalIgnoreCase) ||
-                                    string.Equals(Path.GetFileName(normalizedProcPath), ExpectedExeFileName, StringComparison.OrdinalIgnoreCase))
+                                if (handle.IsInvalid || !NativeMethods.QueryProcessImageName(handle, 0, name, ref count))
                                 {
-                                    reason = string.Format(
-                                        "检测到游戏进程已在运行中 (PID: {0})。本工具不支持直接接管已运行的游戏，请先关闭游戏后再由本工具启动。",
-                                        proc.Id);
-                                    return RunningInstanceCheckResult.AlreadyRunning;
+                                    if (proc.HasExited) continue;
+                                    reason = "无法确认同名进程的实际映像路径，请检查进程权限。";
+                                    return RunningInstanceCheckResult.CheckFailed;
                                 }
                             }
-                            else
-                            {
-                                reason = string.Format(
-                                    "检测到同名游戏进程 PetitPlanet 正在运行 (PID: {0})。请先关闭游戏后再由本工具启动。",
-                                    proc.Id);
-                                return RunningInstanceCheckResult.AlreadyRunning;
-                            }
+                            string candidate = name.ToString();
+                            if (!SameExecutable(selected, candidate)) continue;
+                            reason = string.Format("所选游戏已在运行 (PID: {0})，请先关闭该实例。", proc.Id);
+                            return RunningInstanceCheckResult.AlreadyRunning;
                         }
                         catch (Win32Exception)
                         {
-                            reason = "检测到 PetitPlanet 游戏进程正在运行中。请先关闭游戏后再由本工具启动。";
-                            return RunningInstanceCheckResult.AlreadyRunning;
+                            reason = "无法确认同名进程身份，已中止启动。";
+                            return RunningInstanceCheckResult.CheckFailed;
+                        }
+                        catch (UnauthorizedAccessException)
+                        {
+                            reason = "没有权限核对同名进程的文件标识，已中止启动。";
+                            return RunningInstanceCheckResult.CheckFailed;
+                        }
+                        catch (IOException)
+                        {
+                            reason = "无法核对同名进程的文件标识，已中止启动。";
+                            return RunningInstanceCheckResult.CheckFailed;
                         }
                         catch (InvalidOperationException)
                         {
@@ -3636,6 +3898,13 @@ namespace PetitPlanetFpsUnlocker
                 }
 
                 return RunningInstanceCheckResult.NotRunning;
+            }
+
+            internal static bool SameExecutable(string selected, string candidate)
+            {
+                using (var left = File.Open(selected, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var right = File.Open(candidate, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                    return LaunchFiles.SameFile(left, right);
             }
 
             public bool CreateProcess(
@@ -3726,110 +3995,9 @@ namespace PetitPlanetFpsUnlocker
                 return InterpretWaitResult(waitRes, lastErr, out win32Error);
             }
 
-            public bool TryGetModuleInfo(
-                IntPtr processHandle,
-                uint processId,
-                string moduleName,
-                out IntPtr moduleBase,
-                out uint moduleSize)
+            public ModuleResult QueryModule(IntPtr processHandle, uint processId, string moduleName)
             {
-                moduleBase = IntPtr.Zero;
-                moduleSize = 0;
-
-                // Method 1: EnumProcessModulesEx + GetModuleInformation with dynamic buffer resizing
-                try
-                {
-                    IntPtr[] modules = new IntPtr[1024];
-                    uint needed;
-                    bool enumOk = NativeMethods.EnumProcessModulesEx(
-                        processHandle,
-                        modules,
-                        (uint)(modules.Length * IntPtr.Size),
-                        out needed,
-                        NativeMethods.LIST_MODULES_64BIT);
-
-                    if (enumOk && needed > (uint)(modules.Length * IntPtr.Size))
-                    {
-                        int requiredCount = (int)(needed / (uint)IntPtr.Size);
-                        if (requiredCount > modules.Length && requiredCount <= 65536)
-                        {
-                            modules = new IntPtr[requiredCount];
-                            enumOk = NativeMethods.EnumProcessModulesEx(
-                                processHandle,
-                                modules,
-                                (uint)(modules.Length * IntPtr.Size),
-                                out needed,
-                                NativeMethods.LIST_MODULES_64BIT);
-                        }
-                    }
-
-                    if (enumOk)
-                    {
-                        int count = Math.Min(modules.Length, (int)(needed / (uint)IntPtr.Size));
-                        var sb = new StringBuilder(260);
-                        uint infoSize = (uint)Marshal.SizeOf(typeof(NativeMethods.MODULEINFO));
-
-                        for (int i = 0; i < count; i++)
-                        {
-                            sb.Clear();
-                            if (NativeMethods.GetModuleBaseNameW(processHandle, modules[i], sb, (uint)sb.Capacity) > 0 &&
-                                string.Equals(sb.ToString(), moduleName, StringComparison.OrdinalIgnoreCase))
-                            {
-                                NativeMethods.MODULEINFO modInfo;
-                                if (NativeMethods.GetModuleInformation(processHandle, modules[i], out modInfo, infoSize) &&
-                                    modInfo.lpBaseOfDll != IntPtr.Zero &&
-                                    modInfo.SizeOfImage > 0)
-                                {
-                                    moduleBase = modInfo.lpBaseOfDll;
-                                    moduleSize = modInfo.SizeOfImage;
-                                    return true;
-                                }
-                            }
-                        }
-                    }
-                }
-                catch (DllNotFoundException)
-                {
-                    // Fall back to Toolhelp32 snapshot
-                }
-                catch (EntryPointNotFoundException)
-                {
-                    // Fall back to Toolhelp32 snapshot
-                }
-
-                // Method 2: CreateToolhelp32Snapshot fallback
-                IntPtr snap = NativeMethods.CreateToolhelp32Snapshot(
-                    NativeMethods.TH32CS_SNAPMODULE | NativeMethods.TH32CS_SNAPMODULE32,
-                    processId);
-
-                if (snap != IntPtr.Zero && snap.ToInt64() != -1)
-                {
-                    try
-                    {
-                        var me = new NativeMethods.MODULEENTRY32W();
-                        me.dwSize = (uint)Marshal.SizeOf(typeof(NativeMethods.MODULEENTRY32W));
-                        if (NativeMethods.Module32FirstW(snap, ref me))
-                        {
-                            do
-                            {
-                                if (string.Equals(me.szModule, moduleName, StringComparison.OrdinalIgnoreCase) &&
-                                    me.modBaseAddr != IntPtr.Zero &&
-                                    me.modBaseSize > 0)
-                                {
-                                    moduleBase = me.modBaseAddr;
-                                    moduleSize = me.modBaseSize;
-                                    return true;
-                                }
-                            } while (NativeMethods.Module32NextW(snap, ref me));
-                        }
-                    }
-                    finally
-                    {
-                        NativeMethods.CloseHandle(snap);
-                    }
-                }
-
-                return false;
+                return ModuleQuery.SystemQuery.Query(processHandle, processId, moduleName);
             }
 
             public bool ReadMemory(
