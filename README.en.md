@@ -1,4 +1,8 @@
-# PetitPlanet FPS Unlocker
+<p align="center">
+  <img src="src/WinUI/Assets/Farm.png" width="112" alt="">
+</p>
+
+<h1 align="center">PetitPlanet FPS Unlocker</h1>
 
 [简体中文](README.md) · English · [v1.0.3 release notes and checksums](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/tag/v1.0.3)
 

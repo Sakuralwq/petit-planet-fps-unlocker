@@ -1,4 +1,8 @@
-# 星布谷地帧率解锁工具
+<p align="center">
+  <img src="src/WinUI/Assets/Farm.png" width="112" alt="">
+</p>
+
+<h1 align="center">星布谷地帧率解锁工具</h1>
 
 简体中文 · [English](README.en.md) · [v1.0.3 发行说明与校验文件](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/tag/v1.0.3)
 
