@@ -2,11 +2,12 @@ using System;
 using System.Threading;
 using System.Windows.Forms;
 
+[assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 namespace PetitPlanetFpsUnlocker
 {
     internal static class Program
     {
-        private const string SingleInstanceMutexName = "PetitPlanetFpsUnlocker_SingleInstance_Mutex";
+
 
         [STAThread]
         private static void Main()
@@ -17,8 +18,9 @@ namespace PetitPlanetFpsUnlocker
             Application.ThreadException += OnThreadException;
             AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
 
+            AppLifetime.Initialize();
             bool createdNew;
-            using (var mutex = new Mutex(true, SingleInstanceMutexName, out createdNew))
+            using (var mutex = AppLifetime.Acquire(out createdNew))
             {
                 if (!createdNew)
                 {
@@ -34,7 +36,9 @@ namespace PetitPlanetFpsUnlocker
 
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
-                Application.Run(new MainForm());
+                try { Application.Run(new MainForm()); }
+                catch (OperationCanceledException) { }
+                catch (Exception error) { MessageBox.Show(DiagLogger.RedactSensitivePaths(error.Message), "启动失败"); }
             }
         }
 

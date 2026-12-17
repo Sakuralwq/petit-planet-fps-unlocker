@@ -316,7 +316,7 @@ namespace PetitPlanetFpsUnlocker
 
         internal int PrematureObjectDisposedCountForTest
         {
-            get { return Thread.VolatileRead(ref _prematureObjectDisposedCountForTest); }
+            get { return Volatile.Read(ref _prematureObjectDisposedCountForTest); }
         }
 
         public EngineState State
@@ -332,7 +332,7 @@ namespace PetitPlanetFpsUnlocker
 
         public int TargetFps
         {
-            get { return Thread.VolatileRead(ref _targetFps); }
+            get { return Volatile.Read(ref _targetFps); }
             set
             {
                 int clamped = AppConfig.ClampFps(value);
@@ -1589,7 +1589,7 @@ namespace PetitPlanetFpsUnlocker
             }
             catch (UnauthorizedAccessException)
             {
-                error = "无权限读取 UnityPlayer.dll，请尝试以管理员身份运行。";
+                error = "无权限读取 UnityPlayer.dll。" + PermissionHint(5);
                 DiagLogger.LogUnityInspection(unityVersion, isVerifiedVersion, false, 0, error);
                 return false;
             }
@@ -2139,10 +2139,17 @@ namespace PetitPlanetFpsUnlocker
             return ProcessCheckStatus.CheckFailed;
         }
 
+        internal static string PermissionHint(int code)
+        {
+            if (code != 5 && code != 740) return string.Empty;
+            return (code == 740 ? "操作需要提升权限。" : "访问被拒，可能受权限或系统保护限制。")
+                + "请停止并核对来源和权限，仅在确认可信且确有需要时手动选择以管理员身份运行。";
+        }
+
         private static string FormatProcessCheckError(int win32Error)
         {
             if (win32Error != 0)
-                return string.Format("进程状态检查失败 (WAIT_FAILED, Win32 Error {0})，无法确认游戏状态，已停止内存读写。", win32Error);
+                return string.Format("进程状态检查失败 (WAIT_FAILED, Win32 Error {0})，无法确认游戏状态，已停止内存读写。", win32Error) + PermissionHint(win32Error);
             return "进程状态检查失败 (WAIT_FAILED)，无法确认游戏状态，已停止内存读写。";
         }
 
@@ -3608,9 +3615,8 @@ namespace PetitPlanetFpsUnlocker
                 case 3:
                     return "启动游戏失败：找不到指定的游戏主程序或目录。";
                 case 5:
-                    return "启动游戏失败：访问被拒绝，请确认已以管理员身份运行且未被安全软件拦截。";
                 case 740:
-                    return "启动游戏失败：需要管理员权限，请右键以管理员身份运行本工具。";
+                    return "启动游戏失败（错误 " + win32Error + "）。" + PermissionHint(win32Error);
                 default:
                     return string.Format("启动游戏失败（错误码 {0}），请确认游戏路径正确并已以管理员身份运行。", win32Error);
             }
@@ -3621,7 +3627,8 @@ namespace PetitPlanetFpsUnlocker
             switch (win32Error)
             {
                 case 5:
-                    return action + "：权限不足或受系统保护限制（Error 5）。";
+                case 740:
+                    return action + "：权限不足或受系统保护限制（Error " + win32Error + "）。" + PermissionHint(win32Error);
                 case 6:
                     return action + "：游戏进程句柄已失效（Error 6）。";
                 case 299:

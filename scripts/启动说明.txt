@@ -1,0 +1,9 @@
+PetitPlanet FPS Unlocker v1.0.3 标准版
+请完整解压到独立目录，运行 PetitPlanetFpsUnlocker.exe。不要只复制 EXE。
+Windows 10 build 19041+ x64，.NET 10 Desktop Runtime x64，Windows App Runtime 2.7.2 x64（验证版本，未确定最低补丁）。
+未能启动时请检查以下微软官方下载页，选择 x64 桌面运行时及 Windows App Runtime 运行时。
+https://dotnet.microsoft.com/en-us/download/dotnet/10.0
+https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/downloads
+也可使用 Lite 单文件（Windows x64，.NET Framework 4.8）。
+https://dotnet.microsoft.com/en-us/download/dotnet-framework/net48
+默认普通启动。遇到拒绝先停止，核对来源和权限。仅确认可信且确有需要时手动选择以管理员身份运行。

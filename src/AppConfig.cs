@@ -6,7 +6,7 @@ using System.Text;
 namespace PetitPlanetFpsUnlocker
 {
     /// <summary>
-    /// Stores and persists user preferences in config.ini (portable next to executable, with %LOCALAPPDATA% fallback).
+    /// Stores and persists user preferences in config.ini (shared per user, legacy portable import).
     /// </summary>
     public sealed class AppConfig
     {
@@ -22,6 +22,9 @@ namespace PetitPlanetFpsUnlocker
         private static readonly UTF8Encoding Utf8NoBom = new UTF8Encoding(false);
         private static readonly object _activePathLock = new object();
         private static string _activeConfigFilePath;
+        private string revision;
+        private readonly StringBuilder extra = new StringBuilder();
+        private int knownEntries;
 
         internal delegate void FileReplaceFunc(string sourceFileName, string destinationFileName, string destinationBackupFileName);
 
@@ -146,7 +149,7 @@ namespace PetitPlanetFpsUnlocker
             AutoClose = false;
             ReduceBackground = false;
             BackgroundFps = 30;
-            GamePath = DetectLocalGameExe();
+            GamePath = AppLifetime.Isolated ? string.Empty : DetectLocalGameExe();
             TargetFps = DefaultFps;
             MinimizeOnLaunch = true;
             MinimizeToTrayOnClose = true;
@@ -155,18 +158,19 @@ namespace PetitPlanetFpsUnlocker
 
         public static string DefaultConfigFilePath
         {
-            get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ConfigFileName); }
+            get { return Path.Combine(AppLifetime.Isolated ? AppLifetime.TestRoot : AppDomain.CurrentDomain.BaseDirectory, ConfigFileName); }
         }
 
         public static string LocalAppDataConfigFilePath
         {
             get
             {
+                if (AppLifetime.Isolated) return Path.Combine(AppLifetime.TestRoot, "shared", ConfigFileName);
                 string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
                 if (string.IsNullOrWhiteSpace(localAppData))
                     localAppData = Environment.GetEnvironmentVariable("LOCALAPPDATA");
                 if (string.IsNullOrWhiteSpace(localAppData))
-                    localAppData = Path.GetTempPath();
+                    throw new IOException("无法确定当前用户的配置目录。");
 
                 return Path.Combine(Path.Combine(localAppData, AppFolderName), ConfigFileName);
             }
@@ -358,7 +362,9 @@ namespace PetitPlanetFpsUnlocker
 
         public static string ResolveDefaultConfigPath(out string migrationWarning)
         {
-            string resolved = ResolveConfigPath(DefaultConfigFilePath, LocalAppDataConfigFilePath, out migrationWarning);
+            string resolved = AppLifetime.ConfigPath;
+            migrationWarning = null;
+            ImportLegacy(DefaultConfigFilePath, resolved, out migrationWarning);
             ActiveConfigFilePath = resolved;
             return resolved;
         }
@@ -520,7 +526,7 @@ namespace PetitPlanetFpsUnlocker
             int validKeyCount;
             ParseLines(lines, parsedConfig, out hasInvalidEntries, out validKeyCount);
 
-            if (hasInvalidEntries && validKeyCount == 0)
+            if (validKeyCount == 0)
             {
                 warning = "旧配置文件内容无效，已跳过迁移。";
                 return false;
@@ -577,6 +583,198 @@ namespace PetitPlanetFpsUnlocker
             }
         }
 
+        private static string Fingerprint(string path)
+        {
+            try
+            {
+                using (var hash = System.Security.Cryptography.SHA256.Create())
+                using (var file = File.OpenRead(path))
+                    return BitConverter.ToString(hash.ComputeHash(file));
+            }
+            catch (FileNotFoundException) { return ""; }
+            catch (DirectoryNotFoundException) { return ""; }
+        }
+
+        internal static void ImportLegacy(string source, string target, out string warning)
+        {
+            warning = null;
+            if (string.Equals(source, target, StringComparison.OrdinalIgnoreCase)) return;
+            string old = Fingerprint(source);
+            if (old.Length == 0) return;
+            Directory.CreateDirectory(Path.GetDirectoryName(target));
+            using (File.Open(target + ".lock", FileMode.OpenOrCreate, FileAccess.Write, FileShare.None))
+            {
+                string prior = Fingerprint(target);
+                string marker = target + ".import";
+                if (prior.Length != 0 && prior != old)
+                {
+                    if (File.Exists(marker) && File.ReadAllText(marker) == old) return;
+                    throw new IOException("程序旁的配置与共享配置不同。两份文件均已保留。");
+                }
+                if (prior == old && File.Exists(marker) && File.ReadAllText(marker) == old) return;
+                string ignored;
+                var value = Load(source, out ignored);
+                if (value.knownEntries == 0 || ignored != null || Fingerprint(source) != old)
+                    throw new IOException("原配置有异常或已变动，未迁移。");
+                // Publish a verified copy first. Equal files repair a missing receipt on restart.
+                if (prior.Length == 0)
+                {
+                    string stage = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                    try
+                    {
+                        File.Copy(source, stage, false);
+                        if (Fingerprint(stage) != old || Fingerprint(source) != old)
+                            throw new IOException("迁移期间配置已改变。");
+                        File.Move(stage, target);
+                    }
+                    finally { TryDeleteFile(stage); }
+                }
+                WriteReceipt(source, target, old, old);
+                warning = prior == old ? "已恢复迁移记录。" : "已复制配置，原文件已保留。";
+            }
+        }
+
+        private static void WriteReceipt(string source, string target, string old, string current)
+        {
+            string marker = target + ".import";
+            string stage = marker + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllText(stage, old);
+                if (Fingerprint(source) != old || Fingerprint(target) != current)
+                    throw new IOException("核对期间配置已改变，两份文件均保留。");
+                if (File.Exists(marker)) File.Replace(stage, marker, null);
+                else File.Move(stage, marker);
+            }
+            finally { TryDeleteFile(stage); }
+        }
+
+        // A user may explicitly prefer the shared copy. Never overwrite either input on conflict.
+        internal static AppConfig LoadInteractive(Func<string, bool> preferShared, out string warning)
+        {
+            try { return Load(out warning); }
+            catch (IOException ex)
+            {
+                string path = AppLifetime.ConfigPath;
+                string original = DefaultConfigFilePath;
+                string a = Fingerprint(original), b = Fingerprint(path);
+                if (a.Length == 0 || b.Length == 0 || a == b) throw;
+                if (!preferShared(RedactUserPath(ex.Message) +
+                    "\n使用用户目录中的共享配置？程序旁的 config.ini 会保留不变。选择“否”安全退出。"))
+                    throw new OperationCanceledException();
+                using (File.Open(path + ".lock", FileMode.OpenOrCreate, FileAccess.Write, FileShare.None))
+                {
+                    var value = OpenShared(path, out warning);
+                    if (warning != null || value.revision != b) throw new IOException("共享配置异常或已变化，未应用。");
+                    WriteReceipt(original, path, a, b);
+                    ActiveConfigFilePath = path;
+                    warning = "已使用共享配置，程序旁的原文件未改动。";
+                    return value;
+                }
+            }
+        }
+
+        // Do not apply a rejected settings dialog to the running application.
+        internal bool SaveOptions(AppConfig draft, out string error)
+        {
+            if (!draft.Save(out error)) return false;
+            revision = draft.revision;
+            MonitorId = draft.MonitorId;
+            WindowMode = draft.WindowMode;
+            Width = draft.Width;
+            Height = draft.Height;
+            Refresh = draft.Refresh;
+            Priority = draft.Priority;
+            CustomMode = draft.CustomMode;
+            ChangeDesktop = draft.ChangeDesktop;
+            AutoClose = draft.AutoClose;
+            ReduceBackground = draft.ReduceBackground;
+            BackgroundFps = draft.BackgroundFps;
+            return true;
+        }
+
+        internal bool PreserveDraft(out string feedback)
+        {
+            string file = ActiveConfigFilePath + "." + Guid.NewGuid().ToString("N") + ".draft";
+            try
+            {
+                using (var stream = new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                using (var writer = new StreamWriter(stream)) writer.Write(SerializeToIni());
+                if (File.ReadAllText(file) != SerializeToIni()) throw new IOException("副本核对失败。");
+                feedback = "本次设置已另存到配置目录：" + Path.GetFileName(file);
+                return true;
+            }
+            catch (Exception ex) { feedback = RedactUserPath(ex.Message); return false; }
+        }
+
+        internal static AppConfig OpenShared(string path, out string warning)
+        {
+            string before = Fingerprint(path);
+            var config = Load(path, out warning);
+            if (Fingerprint(path) != before) throw new IOException("读取期间配置已改变，请重新打开。");
+            config.revision = before;
+            if (before != "" && (config.knownEntries == 0 || warning != null))
+            {
+                // Keep the original for manual recovery, even after an automatic UI save.
+                string backup = path + "." + before + ".bak";
+                if (!File.Exists(backup)) File.Copy(path, backup, false);
+                if (Fingerprint(backup) != before) throw new IOException("无法保留原配置。");
+                warning = (warning ?? "未找到有效设置。") + " 已保留原配置备份。";
+            }
+            return config;
+        }
+
+        // Inspect the actual displaced file, including edits after the last revision check.
+        internal void ReplaceShared(string stage, string path)
+        {
+            string prior = path + "." + Guid.NewGuid().ToString("N") + ".bak";
+            File.Replace(stage, path, prior);
+            if (Fingerprint(prior) != revision)
+                throw new IOException("替换时检测到外部更改。已写入本次设置，外部版本保存在 " +
+                    Path.GetFileName(prior) + "，请核对后重新打开。");
+            File.Delete(prior);
+        }
+
+        internal bool SaveShared(string path, out string error)
+        {
+            lock (_activePathLock)
+            {
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(path));
+                    using (File.Open(path + ".lock", FileMode.OpenOrCreate, FileAccess.Write, FileShare.None))
+                    {
+                        if (revision != Fingerprint(path))
+                        {
+                            error = "共享配置已从外部更改，未覆盖。可保留编辑或另存副本后重新打开。";
+                            return false;
+                        }
+                        // Stage and recheck after serialization, immediately before publication.
+                        string stage = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                        try
+                        {
+                            File.WriteAllText(stage, SerializeToIni(), new UTF8Encoding(false));
+                            if (Fingerprint(path) != revision) throw new IOException("写入期间共享配置已变化，未覆盖。");
+                            if (revision.Length == 0) File.Move(stage, path);
+                            else ReplaceShared(stage, path);
+                        }
+                        finally { TryDeleteFile(stage); }
+                        string next = Fingerprint(path);
+                        if (next == "" || File.ReadAllText(path) != SerializeToIni())
+                            throw new IOException("保存后的配置核对失败。");
+                        error = null;
+                        revision = next;
+                        return true;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    error = "保存共享配置失败：" + RedactUserPath(ex.Message);
+                    return false;
+                }
+            }
+        }
+
         public static AppConfig Load()
         {
             string warning;
@@ -589,7 +787,7 @@ namespace PetitPlanetFpsUnlocker
             string resolvedPath = ResolveDefaultConfigPath(out migrationWarning);
 
             string loadWarning;
-            AppConfig cfg = Load(resolvedPath, out loadWarning);
+            AppConfig cfg = OpenShared(resolvedPath, out loadWarning);
             warning = CombineWarnings(migrationWarning, loadWarning);
             return cfg;
         }
@@ -630,6 +828,7 @@ namespace PetitPlanetFpsUnlocker
             bool hasInvalidEntries;
             int validKeyCount;
             ParseLines(lines, cfg, out hasInvalidEntries, out validKeyCount);
+            cfg.knownEntries = validKeyCount;
 
             if (hasInvalidEntries)
                 warning = "config.ini 中包含异常项，已保留有效配置并对异常项恢复默认值。";
@@ -841,6 +1040,9 @@ namespace PetitPlanetFpsUnlocker
                         cfg.LaunchArgs = SanitizeSingleLine(val);
                         validKeyCount++;
                         break;
+                    default:
+                        cfg.extra.AppendLine(line);
+                        break;
                 }
             }
         }
@@ -875,6 +1077,7 @@ namespace PetitPlanetFpsUnlocker
             sb.AppendLine("BackgroundFps=" + BackgroundFps);
             sb.AppendLine("AutoAttach=" + AutoAttach);
             sb.AppendLine("LaunchArgs=" + safeArgs);
+            sb.Append(extra.ToString());
             return sb.ToString();
         }
 
@@ -886,7 +1089,7 @@ namespace PetitPlanetFpsUnlocker
 
         public bool Save(out string error)
         {
-            return Save(ActiveConfigFilePath, out error);
+            return revision == null ? Save(ActiveConfigFilePath, out error) : SaveShared(ActiveConfigFilePath, out error);
         }
 
         /// <summary>

@@ -29,6 +29,7 @@ if (-not [string]::IsNullOrWhiteSpace($outputDir) -and -not (Test-Path $outputDi
     /platform:x64 `
     /optimize+ `
     /utf8output `
+    "/win32icon:$(Join-Path $srcDir 'WinUI/Assets/Farm.ico')" `
     "/win32manifest:$(Join-Path $srcDir 'app.manifest')" `
     "/out:$OutputPath" `
     /reference:System.dll `
@@ -37,6 +38,9 @@ if (-not [string]::IsNullOrWhiteSpace($outputDir) -and -not (Test-Path $outputDi
     (Join-Path $srcDir 'AssemblyInfo.cs') `
     (Join-Path $srcDir 'DiagLogger.cs') `
     (Join-Path $srcDir 'Program.cs') `
+    (Join-Path $srcDir 'SessionCommands.cs') `
+    (Join-Path $srcDir 'WindowsPlatform.cs') `
+    (Join-Path $srcDir 'UiContract.cs') `
     (Join-Path $srcDir 'AppConfig.cs') `
     (Join-Path $srcDir 'NativeMethods.cs') `
     (Join-Path $srcDir 'LaunchFiles.cs') `
@@ -54,3 +58,10 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 Write-Host "编译成功: $OutputPath" -ForegroundColor Green
+
+$binary = Get-Item -LiteralPath $OutputPath
+if (!$binary.Length -or $binary.VersionInfo.ProductVersion -cne '1.0.3' -or
+    $binary.VersionInfo.FileVersion -cne '1.0.3.0' -or
+    [Reflection.AssemblyName]::GetAssemblyName($binary.FullName).Version.ToString() -cne '1.0.3.0') {
+    throw 'Unexpected assembly metadata'
+}

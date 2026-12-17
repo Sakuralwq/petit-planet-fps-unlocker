@@ -381,7 +381,7 @@ namespace PetitPlanetFpsUnlocker.Tests
                 {
                     Assert(form.Handle!=IntPtr.Zero,"Real UI context");
                     int calls=0;
-                    MainForm.FindCandidate find=delegate(out string error,out ModuleResult failure) {
+                    SessionCommands.FindCandidate find=delegate(out string error,out ModuleResult failure) {
                         Interlocked.Increment(ref calls);
                         entered.Set();
                         release.WaitOne(5000);

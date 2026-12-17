@@ -20,7 +20,7 @@ body:
     attributes:
       label: 复现步骤
       placeholder: |
-        1. 打开 PetitPlanetFpsUnlocker.exe
+        1. 打开 Lite 单文件或完整解压后的 WinUI 标准版
         2. 设置目标帧率为 120
         3. 点击启动游戏
         4. 出现错误提示：...
@@ -31,15 +31,15 @@ body:
     id: tool_version
     attributes:
       label: 工具版本
-      placeholder: 例如 v1.0.0 或自行编译的 commit
+      placeholder: 例如 v1.0.3 Lite / WinUI，或自行编译的 commit
     validations:
       required: true
 
   - type: input
     id: unity_info
     attributes:
-      label: 界面底部「引擎信息」与「状态」文字
-      description: 可直接复制工具底部的状态栏文字（注意不要包含个人隐私路径）。
+      label: 状态提示、错误码或引擎信息
+      description: 请注明启动或接管。仅贴脱敏片段，移除账号、令牌、设备名和个人路径。
       placeholder: 例如：Unity 2022.3.43f1 (0) | 未匹配到帧率特征码
     validations:
       required: true
@@ -62,7 +62,7 @@ body:
       options:
         - label: 我已确认在游戏「设置 → 图像」中关闭了垂直同步
           required: false
-        - label: 我已确认是通过本工具直接启动游戏，而非先从官方启动器启动
+        - label: 我已注明使用启动还是接管，以及发生问题的时机
           required: false
         - label: 我已检查提交内容，不包含个人账号或隐私信息
           required: true

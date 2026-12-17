@@ -49,7 +49,7 @@ namespace PetitPlanetFpsUnlocker
                     case ModuleState.Timeout: cause = "模块查询超时"; break;
                     default: cause = "无法查询模块"; break;
                 }
-                return "监控已停止：" + cause + "（" + Api + "，错误码 " + Code + "）";
+                return "监控已停止：" + cause + "（" + Api + "，错误码 " + Code + "）" + FpsUnlockerEngine.PermissionHint(Error);
             }
         }
 

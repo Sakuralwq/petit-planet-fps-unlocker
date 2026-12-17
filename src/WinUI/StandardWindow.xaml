@@ -1,0 +1,233 @@
+<Window
+    x:Class="PetitPlanetFpsUnlocker.StandardWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:PetitPlanetFpsUnlocker">
+    <Grid x:Name="Shell" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+        <TitleBar x:Name="Bar" Title="星布谷地 · 帧率控制台" Visibility="Collapsed">
+            <TitleBar.IconSource><ImageIconSource ImageSource="ms-appx:///Assets/Farm.png"/></TitleBar.IconSource>
+        </TitleBar>
+        <NavigationView x:Name="Nav" Grid.Row="1" IsSettingsVisible="False" PaneDisplayMode="Auto"
+            IsBackButtonVisible="Collapsed" OpenPaneLength="188" ExpandedModeThresholdWidth="840"
+            CompactModeThresholdWidth="700" IsTitleBarAutoPaddingEnabled="False">
+            <NavigationView.MenuItems>
+            <NavigationViewItem x:Name="NavHome" Tag="Home" Content="主页" AutomationProperties.AutomationId="NavHome" ToolTipService.ToolTip="主页"><NavigationViewItem.Icon><FontIcon Glyph="&#xE80F;"/></NavigationViewItem.Icon></NavigationViewItem>
+            <NavigationViewItem x:Name="NavRate" Tag="Rate" Content="帧率控制" AutomationProperties.AutomationId="NavRate" ToolTipService.ToolTip="帧率控制"><NavigationViewItem.Icon><FontIcon Glyph="&#xE9D9;"/></NavigationViewItem.Icon></NavigationViewItem>
+            <NavigationViewItem x:Name="NavGame" Tag="Game" Content="游戏管理" AutomationProperties.AutomationId="NavGame" ToolTipService.ToolTip="游戏管理"><NavigationViewItem.Icon><FontIcon Glyph="&#xE7FC;"/></NavigationViewItem.Icon></NavigationViewItem>
+            <NavigationViewItem x:Name="NavDisplay" Tag="Display" Content="显示与窗口" AutomationProperties.AutomationId="NavDisplay" ToolTipService.ToolTip="显示与窗口"><NavigationViewItem.Icon><FontIcon Glyph="&#xE7F4;"/></NavigationViewItem.Icon></NavigationViewItem>
+            <NavigationViewItem x:Name="NavPerf" Tag="Perf" Content="性能与自动化" AutomationProperties.AutomationId="NavPerf" ToolTipService.ToolTip="性能与自动化"><NavigationViewItem.Icon><FontIcon Glyph="&#xE945;"/></NavigationViewItem.Icon></NavigationViewItem>
+            <NavigationViewItem x:Name="NavLogs" Tag="Logs" Content="诊断与日志" AutomationProperties.AutomationId="NavLogs" ToolTipService.ToolTip="诊断与日志"><NavigationViewItem.Icon><FontIcon Glyph="&#xE9D5;"/></NavigationViewItem.Icon></NavigationViewItem>
+            </NavigationView.MenuItems>
+            <NavigationView.FooterMenuItems>
+            <NavigationViewItem x:Name="NavPrefs" Tag="Prefs" Content="设置" AutomationProperties.AutomationId="NavPrefs" ToolTipService.ToolTip="设置"><NavigationViewItem.Icon><FontIcon Glyph="&#xE713;"/></NavigationViewItem.Icon></NavigationViewItem>
+            </NavigationView.FooterMenuItems>
+            <Grid RowDefinitions="Auto,*,Auto,Auto">
+                <StackPanel x:Name="PageHeader" Margin="20,10,20,0" Spacing="4">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock x:Name="PageTitle" Style="{StaticResource SubtitleTextBlockStyle}"/>
+                    <TextBlock Grid.Column="1" x:Name="Fixture" FontWeight="SemiBold" VerticalAlignment="Center"
+                        Foreground="{ThemeResource SystemFillColorCautionBrush}" Visibility="Collapsed"/>
+                    </Grid>
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <ProgressRing x:Name="Progress" Width="16" Height="16" IsActive="False" Visibility="Collapsed"/>
+                        <TextBlock x:Name="StateLine" FontWeight="SemiBold" AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="StateLine"/>
+                        <TextBlock MaxWidth="320" TextTrimming="CharacterEllipsis" x:Name="Hint" Style="{StaticResource Subtle}" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <InfoBar x:Name="Notice" IsOpen="False" AutomationProperties.AutomationId="Notice">
+                        <InfoBar.ActionButton><Button Content="查看详情" Click="ShowDetails" AutomationProperties.AutomationId="Details"/></InfoBar.ActionButton>
+                    </InfoBar>
+                </StackPanel>
+                    <ScrollViewer Grid.Row="1" x:Name="Body" AutomationProperties.AutomationId="Body" HorizontalScrollMode="Disabled"
+                        HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" VerticalScrollBarVisibility="Auto"/>
+                <StackPanel x:Name="OptionsBar" Grid.Row="2" Padding="16,6">
+                    <TextBlock Grid.Row="1" x:Name="Feedback" TextWrapping="Wrap" AutomationProperties.AutomationId="OptionError" AutomationProperties.LiveSetting="Polite" Foreground="{ThemeResource SystemFillColorCriticalBrush}"/>
+                    <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                        <Button Content="另存草稿" AutomationProperties.AutomationId="ExportDraft" Click="ExportDraft"/>
+                        <Button x:Name="Apply" AutomationProperties.AutomationId="ApplyOptions" Content="保存" MinWidth="100" Style="{StaticResource AccentButtonStyle}" Click="Confirm"/>
+                        <Button AutomationProperties.AutomationId="CancelOptions" Content="取消" MinWidth="100" Click="Cancel"/>
+                    </StackPanel>
+                </StackPanel>
+                    <Border Grid.Row="3" Background="{ThemeResource LayerFillColorDefaultBrush}" BorderThickness="0,1,0,0" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" Padding="16,10">
+                        <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="10">
+                            <TextBlock x:Name="Footnote" Style="{StaticResource Subtle}" VerticalAlignment="Center" MaxLines="2"/>
+                            <Button Grid.Column="1" x:Name="Stop" Content="停止管理" Click="EndSession" AutomationProperties.AutomationId="Stop"/>
+                            <Button Grid.Column="2" x:Name="Attach" Content="接管已运行游戏" Click="Adopt" AutomationProperties.AutomationId="Attach"/>
+                            <Button Grid.Column="3" x:Name="Launch" Content="启动并解锁" MinWidth="128" Click="StartSession" AutomationProperties.AutomationId="Launch" Style="{StaticResource AccentButtonStyle}"/>
+                        </Grid>
+                    </Border>
+            </Grid>
+        </NavigationView>
+        <Grid x:Name="Pages" Visibility="Collapsed">
+                <StackPanel x:Name="PageHome" Spacing="12" Padding="20,12,20,18" MaxWidth="920">
+                    <Border Style="{StaticResource Surface}">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="目标帧率" Style="{StaticResource Heading}"/>
+                                <TextBlock x:Name="HomeValue" FontSize="40" FontWeight="SemiBold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" AutomationProperties.AutomationId="HomeValue"/>
+                            </StackPanel>
+                            <Button Grid.Column="1" Click="EditTarget" Content="调整帧率" AutomationProperties.AutomationId="GoRate"/>
+                        </Grid>
+                    </Border>
+                    <Border x:Name="Summary" Style="{StaticResource Surface}">
+                        <Grid RowDefinitions="Auto,*,Auto" RowSpacing="10">
+                            <TextBlock Text="当前会话" Style="{StaticResource Heading}"/>
+                            <Grid Grid.Row="1" ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto" RowSpacing="10" ColumnSpacing="16">
+                                <TextBlock Grid.Row="0" Text="状态" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                <TextBlock Grid.Row="0" Grid.Column="1" x:Name="SessionState" AutomationProperties.AutomationId="SessionState" HorizontalAlignment="Right" FontWeight="SemiBold"/>
+                                <TextBlock Grid.Row="1" Text="核验上限" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                <TextBlock Grid.Row="1" Grid.Column="1" x:Name="Limit" AutomationProperties.AutomationId="Limit" HorizontalAlignment="Right" FontWeight="SemiBold"/>
+                                <TextBlock Grid.Row="2" Text="进程 ID" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                <TextBlock Grid.Row="2" Grid.Column="1" x:Name="Pid" AutomationProperties.AutomationId="Pid" HorizontalAlignment="Right" FontWeight="SemiBold"/>
+                                <TextBlock Grid.Row="3" Text="可见性" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                <TextBlock Grid.Row="3" Grid.Column="1" x:Name="Seen" AutomationProperties.AutomationId="Seen" HorizontalAlignment="Right" FontWeight="SemiBold"/>
+                                <TextBlock Grid.Row="4" Text="后台上限" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                <TextBlock Grid.Row="4" Grid.Column="1" x:Name="BackgroundLimit" AutomationProperties.AutomationId="BackgroundLimit" HorizontalAlignment="Right" FontWeight="SemiBold"/>
+                            </Grid>
+                            <TextBlock Grid.Row="2" Text="最近一次核验的上限不代表渲染帧率。" Style="{StaticResource Subtle}"/>
+                        </Grid>
+                    </Border>
+                    <TextBlock Text="如帧率受限，可检查游戏内的垂直同步设置。" Style="{StaticResource Subtle}"/>
+                </StackPanel>
+                <StackPanel x:Name="PageRate" Spacing="12" Padding="20,12,20,18" MaxWidth="920">
+                    <Border x:Name="TargetCard" Style="{StaticResource Surface}">
+                        <StackPanel Spacing="8">
+                            <Grid ColumnDefinitions="*,108" ColumnSpacing="8">
+                                <StackPanel>
+                                    <TextBlock Text="目标帧率" Style="{StaticResource Heading}"/>
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <TextBlock x:Name="TargetValue" FontSize="44" FontWeight="SemiBold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" AutomationProperties.AutomationId="TargetValue"/>
+                                        <TextBlock Text="FPS" Style="{StaticResource Subtle}" VerticalAlignment="Bottom" Margin="0,0,0,9"/>
+                                    </StackPanel>
+                                </StackPanel>
+                                <TextBox Grid.Column="1" x:Name="fps" Header="精确输入" VerticalAlignment="Center" InputScope="Number"
+                                    AutomationProperties.AutomationId="ExactFps" AutomationProperties.Name="精确目标帧率"
+                                    AutomationProperties.HelpText="1 至 1000 的整数，Enter 应用，Esc 取消"
+                                    KeyDown="ExactKey" LostFocus="ExactBlur" TextChanged="ExactChanged"/>
+                            </Grid>
+                            <TextBlock x:Name="Invalid" AutomationProperties.AutomationId="FpsError" AutomationProperties.LiveSetting="Polite"
+                                Visibility="Collapsed" TextWrapping="Wrap" Foreground="{ThemeResource SystemFillColorCriticalBrush}" Text="请输入 1–1000 的整数。按 Esc 取消本次输入。"/>
+                            <Slider x:Name="slider" Minimum="1" Maximum="1000" StepFrequency="1" SmallChange="1" LargeChange="10"
+                                AutomationProperties.AutomationId="TargetSlider" AutomationProperties.Name="目标帧率上限" ValueChanged="Slide"/>
+                            <Grid ColumnDefinitions="*,*,*,*,*,*,*,*,*" Margin="0,-9,0,1">
+                                <TextBlock Style="{StaticResource Subtle}" Text="1"/>
+                                <TextBlock Grid.Column="2" Style="{StaticResource Subtle}" Text="250" HorizontalAlignment="Left"/>
+                                <TextBlock Grid.Column="4" Style="{StaticResource Subtle}" Text="500" HorizontalAlignment="Center"/>
+                                <TextBlock Grid.Column="6" Style="{StaticResource Subtle}" Text="750" HorizontalAlignment="Right"/>
+                                <TextBlock Grid.Column="8" Style="{StaticResource Subtle}" Text="1000" HorizontalAlignment="Right"/>
+                            </Grid>
+                            <local:PresetPanel XYFocusKeyboardNavigation="Enabled" x:Name="Choices" AutomationProperties.Name="目标帧率预设">
+                                <ToggleButton Content="30" Tag="30" AutomationProperties.AutomationId="Preset30" AutomationProperties.Name="30 FPS" HorizontalAlignment="Stretch" Padding="3,5" Click="ChooseTarget"/>
+                                <ToggleButton Content="60" Tag="60" AutomationProperties.AutomationId="Preset60" AutomationProperties.Name="60 FPS" HorizontalAlignment="Stretch" Padding="3,5" Click="ChooseTarget"/>
+                                <ToggleButton Content="90" Tag="90" AutomationProperties.AutomationId="Preset90" AutomationProperties.Name="90 FPS" HorizontalAlignment="Stretch" Padding="3,5" Click="ChooseTarget"/>
+                                <ToggleButton Content="120" Tag="120" AutomationProperties.AutomationId="Preset120" AutomationProperties.Name="120 FPS" HorizontalAlignment="Stretch" Padding="3,5" Click="ChooseTarget"/>
+                                <ToggleButton Content="144" Tag="144" AutomationProperties.AutomationId="Preset144" AutomationProperties.Name="144 FPS" HorizontalAlignment="Stretch" Padding="3,5" Click="ChooseTarget"/>
+                                <ToggleButton Content="165" Tag="165" AutomationProperties.AutomationId="Preset165" AutomationProperties.Name="165 FPS" HorizontalAlignment="Stretch" Padding="3,5" Click="ChooseTarget"/>
+                                <ToggleButton Content="240" Tag="240" AutomationProperties.AutomationId="Preset240" AutomationProperties.Name="240 FPS" HorizontalAlignment="Stretch" Padding="3,5" Click="ChooseTarget"/>
+                                <ToggleButton Content="360" Tag="360" AutomationProperties.AutomationId="Preset360" AutomationProperties.Name="360 FPS" HorizontalAlignment="Stretch" Padding="3,5" Click="ChooseTarget"/>
+                                <ToggleButton Content="480" Tag="480" AutomationProperties.AutomationId="Preset480" AutomationProperties.Name="480 FPS" HorizontalAlignment="Stretch" Padding="3,5" Click="ChooseTarget"/>
+                                <ToggleButton Content="600" Tag="600" AutomationProperties.AutomationId="Preset600" AutomationProperties.Name="600 FPS" HorizontalAlignment="Stretch" Padding="3,5" Click="ChooseTarget"/>
+                                <ToggleButton Content="1000" Tag="1000" AutomationProperties.AutomationId="Preset1000" AutomationProperties.Name="1000 FPS" HorizontalAlignment="Stretch" Padding="3,5" Click="ChooseTarget"/>
+                            </local:PresetPanel>
+                        </StackPanel>
+                    </Border>
+                    <TextBlock x:Name="RateVisibility" Style="{StaticResource Subtle}"/>
+                </StackPanel>
+                <StackPanel x:Name="PageGame" Spacing="12" Padding="20,12,20,18" MaxWidth="920">
+                    <Border Style="{StaticResource Surface}" Padding="16,12">
+                        <StackPanel Spacing="8">
+                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                                <TextBlock Text="游戏与引擎" Style="{StaticResource Heading}"/>
+                                <TextBlock Grid.Column="1" x:Name="PathState" Style="{StaticResource Subtle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+                            </Grid>
+                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                                <TextBox x:Name="path" PlaceholderText="选择 PetitPlanet.exe" AutomationProperties.Name="游戏主程序路径"
+                                    AutomationProperties.AutomationId="GamePath" AutomationProperties.HelpText="编辑路径后移出焦点进行检查"/>
+                                <Button Grid.Column="1" x:Name="BrowseButton" Content="浏览…" AutomationProperties.AutomationId="Browse" Click="ChooseFile"/>
+                                <Button Grid.Column="2" x:Name="ScanButton" Content="重新识别" AutomationProperties.AutomationId="Scan" Click="Scan"/>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+                    <TextBox x:Name="args" Header="启动参数（可选）" AutomationProperties.AutomationId="Arguments"/>
+                    <TextBlock x:Name="EngineInfo" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
+                    <TextBlock Text="此处为路径预览。启动及接管时会重新验证文件与会话身份，独占全屏不支持接管。" Style="{StaticResource Subtle}"/>
+                </StackPanel>
+                <StackPanel x:Name="PageDisplay" Spacing="12" Padding="20,12,20,18" MaxWidth="920">
+                    <TextBlock Text="设置将在下次启动或接管时应用。" Style="{StaticResource Subtle}"/>
+                    <TextBlock Text="显示器与窗口" Style="{StaticResource Heading}"/>
+                    <ComboBox x:Name="Screen" Header="目标显示器" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="Monitor"/>
+                    <ComboBox x:Name="Mode" Header="窗口模式" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="WindowMode">
+                        <x:String>保持原样</x:String><x:String>窗口 · 自动居中</x:String><x:String>无边框窗口 · 自动居中</x:String>
+                        <x:String>无边框全屏</x:String><x:String>独占全屏请求 · 仅启动时</x:String>
+                    </ComboBox>
+                    <TextBlock Style="{StaticResource Subtle}" Text="窗口尺寸限制在目标工作区内。独占全屏只在启动时请求，不支持接管，实际模式由游戏决定。"/>
+                    <TextBlock Text="尺寸与刷新率" Margin="0,8,0,0" Style="{StaticResource Heading}"/>
+                    <Grid ColumnDefinitions="*,Auto">
+                        <CheckBox x:Name="Custom" Content="指定尺寸和刷新率" AutomationProperties.AutomationId="Custom"/>
+                        <Button Grid.Column="1" x:Name="Native" Content="当前模式" AutomationProperties.AutomationId="Native" Click="UseCurrent"/>
+                    </Grid>
+                    <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8">
+                        <TextBox x:Name="PixelsX" Header="宽度" AutomationProperties.AutomationId="WidthInput"/>
+                        <TextBox x:Name="PixelsY" Grid.Column="1" Header="高度" AutomationProperties.AutomationId="HeightInput"/>
+                        <TextBox x:Name="Hz" Grid.Column="2" Header="刷新率 (Hz)" AutomationProperties.AutomationId="RefreshInput"/>
+                    </Grid>
+                    <CheckBox x:Name="Desktop" Content="临时切换系统显示模式" AutomationProperties.AutomationId="Desktop"/>
+                    <TextBlock Text="指定尺寸后可选择是否切换桌面分辨率和刷新率。结束管理时尝试恢复原模式。" Style="{StaticResource Subtle}"/>
+                </StackPanel>
+                <StackPanel x:Name="PagePerf" Spacing="12" Padding="20,12,20,18" MaxWidth="920">
+                    <Border Style="{StaticResource Surface}" Padding="16,10">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="自动接管" FontWeight="SemiBold"/>
+                                <TextBlock Text="检测到游戏启动后按现有规则核验。独占全屏不支持接管。" Style="{StaticResource Subtle}"/>
+                            </StackPanel>
+                            <ToggleSwitch x:Name="Auto" Grid.Column="1" AutomationProperties.Name="自动接管" AutomationProperties.AutomationId="AutoAttach"
+                                OnContent="开" OffContent="关" MinWidth="84" Toggled="AutomationChanged"/>
+                        </Grid>
+                    </Border>
+                    <TextBlock Text="自动接管即时保存。以下项目在下次启动或接管时生效。失去焦点不代表游戏不可见。" Style="{StaticResource Subtle}"/>
+                    <TextBlock Text="进程及后台" Style="{StaticResource Heading}" Margin="0,8,0,0"/>
+                    <ComboBox x:Name="Priority" Header="进程优先级" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="Priority">
+                        <x:String>低于正常</x:String><x:String>保持原优先级</x:String><x:String>高于正常</x:String>
+                    </ComboBox>
+                    <Grid ColumnDefinitions="*,152" ColumnSpacing="12">
+                        <CheckBox x:Name="Lower" Content="游戏不可见时降低帧率" AutomationProperties.AutomationId="Lower"/>
+                        <TextBox Grid.Column="1" x:Name="BackgroundValue" MinWidth="140" Header="上限 (FPS)" AutomationProperties.AutomationId="BackgroundFps"/>
+                    </Grid>
+                    <TextBlock Text="启用后才应用后台上限。游戏重新可见时恢复目标值。" Style="{StaticResource Subtle}"/>
+                    <TextBlock Text="退出行为" Style="{StaticResource Heading}" Margin="0,8,0,0"/>
+                    <CheckBox x:Name="AutoClose" Content="游戏退出并完成恢复后关闭工具" AutomationProperties.AutomationId="AutoClose"/>
+                </StackPanel>
+                <StackPanel x:Name="PageLogs" Spacing="12" Padding="20,12,20,18" MaxWidth="920">
+                    <Expander x:Name="Details" Header="诊断与配置" AutomationProperties.AutomationId="Diagnostics" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                        <StackPanel Spacing="8">
+
+                            <TextBlock x:Name="DetailText" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
+                            <TextBlock x:Name="DisplayInfo" TextWrapping="Wrap"/>
+                            <Button Content="重试保存" Click="Retry" AutomationProperties.AutomationId="RetrySave"/>
+                        <Button x:Name="Draft" Visibility="Collapsed" AutomationProperties.AutomationId="Draft" Content="另存本次设置副本" Click="KeepDraft"/>
+                        </StackPanel>
+                    </Expander>
+                    <local:LogView x:Name="Logs"/>
+                </StackPanel>
+                <StackPanel x:Name="PagePrefs" Spacing="12" Padding="20,12,20,18" MaxWidth="920">
+                    <TextBlock Text="托盘行为" Style="{StaticResource Heading}"/>
+                    <CheckBox x:Name="Minimize" Content="启动后最小化到托盘" AutomationProperties.AutomationId="Minimize" Click="Preferences"/>
+                    <CheckBox x:Name="ToTray" Content="关闭时隐藏到托盘" AutomationProperties.AutomationId="ToTray" Click="Preferences"/>
+                    <TextBlock Text="关于" Style="{StaticResource Heading}" Margin="0,16,0,0"/>
+                    <Border Style="{StaticResource Surface}">
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="16">
+                            <Image Source="ms-appx:///Assets/Farm.png" Width="72" Height="72" AutomationProperties.Name="农场图标"/>
+                            <StackPanel Grid.Column="1" Spacing="4">
+                                <TextBlock Text="PetitPlanet FPS Unlocker" Style="{StaticResource Heading}"/>
+                                <TextBlock x:Name="Version" Style="{StaticResource Subtle}"/>
+                                <TextBlock AutomationProperties.AutomationId="Requirements" IsTextSelectionEnabled="True" TextWrapping="Wrap"
+                                    Text="Windows 10 build 19041+ x64 · .NET 10 Desktop Runtime x64 · Windows App Runtime 2.7.2 x64（验证版本）"/>
+                                <HyperlinkButton Content="GitHub" AutomationProperties.AutomationId="GitHub" Click="Repository"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                </StackPanel>
+        </Grid>
+    </Grid>
+</Window>

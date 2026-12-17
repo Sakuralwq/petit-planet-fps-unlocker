@@ -5,7 +5,7 @@ using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
-using System.Windows.Forms;
+using EventPump = PetitPlanetFpsUnlocker.WindowsPlatform.EventPump;
 
 namespace PetitPlanetFpsUnlocker
 {
@@ -246,44 +246,6 @@ namespace PetitPlanetFpsUnlocker
         private readonly AutoResetEvent wake;
         private readonly Thread thread;
         private readonly object gate = new object();
-        // Reuse one HWND. Starting/stopping a WinForms timer for each batch emits
-        // create/destroy events that can keep other accessibility observers busy.
-        private sealed class EventPump : Control
-        {
-            [DllImport("user32.dll")] private static extern UIntPtr SetTimer(IntPtr window, UIntPtr id, uint ms, IntPtr callback);
-            [DllImport("user32.dll")] private static extern bool KillTimer(IntPtr window, UIntPtr id);
-            private static readonly UIntPtr TimerId = new UIntPtr(1);
-            internal Action Tick;
-            internal bool Pending { get; private set; }
-
-            internal void Schedule()
-            {
-                if (!Pending)
-                    Pending = SetTimer(Handle, TimerId, 10, IntPtr.Zero) != UIntPtr.Zero;
-            }
-
-            protected override void WndProc(ref Message message)
-            {
-                if (message.Msg == 0x0113 && message.WParam == new IntPtr(1)) // WM_TIMER
-                {
-                    if (Pending)
-                    {
-                        KillTimer(Handle, TimerId);
-                        Pending = false;
-                        Tick();
-                    }
-                    return;
-                }
-                base.WndProc(ref message);
-            }
-
-            protected override void OnHandleDestroyed(EventArgs e)
-            {
-                if (Pending) KillTimer(Handle, TimerId);
-                Pending = false;
-                base.OnHandleDestroyed(e);
-            }
-        }
         private EventPump pump;
         private volatile bool stopping;
         private bool pendingHidden;
@@ -393,7 +355,7 @@ namespace PetitPlanetFpsUnlocker
                 if (WindowScene.SetThreadDpiAwarenessContext(new IntPtr(-4)) == IntPtr.Zero) return;
                 using (var scene = new WindowScene(pid))
                 using (var control = new EventPump())
-                using (var periodic = new System.Windows.Forms.Timer { Interval = 750 })
+                using (var periodic = WindowsPlatform.Periodic(750))
                 {
                     IntPtr handle = control.Handle;
                     lock (gate) { if (stopping) return; pump = control; }
@@ -408,12 +370,12 @@ namespace PetitPlanetFpsUnlocker
                         control.Tick = delegate { Evaluate(scene,false); };
                         periodic.Tick += delegate
                         {
-                            if (stopping) Application.ExitThread();
+                            if (stopping) WindowsPlatform.ExitLoop();
                             else if (!pump.Pending) Evaluate(scene,true);
                         };
                         periodic.Start();
                         Evaluate(scene,true);
-                        if (!stopping) Application.Run();
+                        if (!stopping) WindowsPlatform.RunLoop();
                     }
                     finally
                     {
@@ -453,7 +415,7 @@ namespace PetitPlanetFpsUnlocker
                 disposed = stopping = true;
                 if (pump != null)
                 {
-                    try { pump.BeginInvoke((Action)Application.ExitThread); }
+                    try { pump.Stop(); }
                     catch (InvalidOperationException) { }
                 }
             }

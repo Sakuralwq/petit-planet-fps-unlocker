@@ -1,24 +1,25 @@
-# 星布谷地帧率解锁工具 v1.0.2
+## v1.0.3 · 选择一个版本下载
 
-适用于 Windows x64，使用系统 .NET Framework 4.8。下载 PetitPlanetFpsUnlocker.exe 和同名 .sha256 后，可用 PowerShell 的 `Get-FileHash .\PetitPlanetFpsUnlocker.exe -Algorithm SHA256` 对照校验。
+只想快速调帧率，下载 **[Lite x64 EXE](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.3/PetitPlanetFpsUnlocker-v1.0.3-Lite-x64.exe)** 直接运行。需要分类设置和日志查看器，下载 **[WinUI x64 ZIP](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.3/PetitPlanetFpsUnlocker-v1.0.3-WinUI-x64.zip)**，完整解压后运行 `PetitPlanetFpsUnlocker.exe`。两版共用设置，切换前请从托盘退出。
 
-- 支持 1–1000 FPS、11 个数字预设、实时目标调整、托盘管理及已运行游戏接管。
-- 可选“游戏不可见时降至”默认关闭。并排、局部露出或另一屏仍可见时保持正常目标。最小化、隐藏或确认完全遮挡时使用较低上限，重新可见即恢复最新目标，无需重新获得焦点。
-- 显示与自动化设置在下次启动或接管时生效。进程优先级默认保持原值。可选优先级设置失败时仍可按原权限监控。
-- 强化启动、模块枚举、运行时代码和数据页检查。访问被拒或身份不明时停止写入，提示失败阶段及错误码。异常时可结束管理，游戏不会因此被关闭。
+## 本次更新
 
-复杂透明、异形、圆角及系统预览窗口可能无法确认完整遮挡，此时保留正常目标。目标上限不代表实际渲染帧率。国服约 85 秒后的监控中断及切换场景问题尚待实机确认，无法保证持续解锁。出现拒绝访问请停止操作，不要尝试绕过保护。
+- 标准版提供 WinUI 3 分类导航、帧率预设、诊断日志筛选和脱敏导出。Lite 保留 WinForms 单文件形式。
+- 两版共享 1–1000 FPS 设置和配置冲突保护。修复 Lite 非法输入回滚和设置保存失败时的编辑保留，支持另存草稿。
+- 改进标准版窄窗布局、方向键焦点、标题栏主题和会话结束时的草稿恢复。按调用者权限运行。
 
-本地验证覆盖 Windows 受控窗口和模拟游戏子进程。部分合成窗口即使位于上层，也可能无法确认完全遮挡。长时间测试曾遇到可见性判断争议，以及启动时模块名称查询返回错误 6 的安全停止。用户实机确认自动降帧和恢复迅速，局部可见时没有误降帧，未发现既有功能回归。多屏与独占全屏仍待专项验证。计入异常组和复测后，稳定监控单核 CPU 中位数较v4 测试基线增加 0.5165 个百分点，略超 0.5 的目标，已接受该偏差。
+## 运行环境与迁移
 
-## English
+标准版需要 Windows 10 build 19041+ x64、[.NET 10 Desktop Runtime x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) 和 [Windows App Runtime x64](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/downloads)（验证版本 2.7.2，最低补丁未确定）。Lite 需要 Windows x64 和 [.NET Framework 4.8](https://dotnet.microsoft.com/en-us/download/dotnet-framework/net48)。缺少依赖时可能无法打开窗口。
 
-Windows x64, .NET Framework 4.8. The optional visibility limit keeps the latest target whenever the game is partly visible, even without focus. Minimized, hidden or fully covered windows use the lower cap. Ambiguous composition favors normal FPS. Display and automation settings apply at the next launch or attachment. Process priority is preserved by default.
+运行前可用 PowerShell 的 `Get-FileHash -Algorithm SHA256 文件名` 核对摘要。默认普通启动。错误 5 表示访问被拒，原因可能是权限或系统保护。740 表示操作需要提升权限。请先停止并核对来源和权限，仅确认可信且确有需要时手动选择以管理员身份运行。工具不会自动提升，管理员权限也不保证解决拒绝问题。
 
-Verification failures and denied access stop updates. You can end management without closing the game. The frame limit is not measured rendering performance. Sustained operation across the reported scene transition in Issue #1 still needs official-client validation.
+首次启动前，可把 v1.0.2 的 config.ini 复制到新版 EXE 旁。没有共享配置时会导入有效设置，原文件保留。
 
-Local validation covers controlled Windows fixtures. One extended run reported an unexpected low cap, and a separate test launch stopped safely on module-name query error 6. A user confirmed fast reduction and recovery in game, no false reduction while partly visible and no observed regressions. Multiple displays and exclusive fullscreen remain unverified. Median single-core CPU usage increased by 0.5165 percentage points over the prior test baseline including the anomalous run and retest, slightly above the 0.5 target.
+## 已知限制
 
-SHA256  ·  PetitPlanetFpsUnlocker.exe  ·  176128 bytes
+Issue #1 的跨场景监控、长期资源趋势及不同权限组合仍需验证。未确认错误 0100 的官方多实例支持。
 
-`fb2a42e1a467aa5379304e59d9c0e7de28baa57b31777f3a42c89675d00bf94e`
+[使用指南与配置迁移](https://github.com/Sakuralwq/petit-planet-fps-unlocker/blob/v1.0.3/docs/settings.md) · [常见问题](https://github.com/Sakuralwq/petit-planet-fps-unlocker/blob/v1.0.3/docs/faq.md)
+
+请使用[SHA256SUMS.txt](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.3/SHA256SUMS.txt) 核对下载文件。第三方工具可能触发游戏风控，请自行评估风险。

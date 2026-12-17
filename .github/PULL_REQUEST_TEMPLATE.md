@@ -16,6 +16,8 @@
 
 ## 测试与验证
 
-- [ ] 已在本地运行 `powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1` 且编译通过（零错误）
-- [ ] 已在实际游戏环境中验证功能正常（如涉及引擎特征码或运行逻辑）
-- [ ] 已确认本次提交不包含 `config.ini`、`*.exe` 或任何个人路径/敏感信息
+- [ ] 已注明影响范围（Lite、WinUI 或共享代码）及实际执行的构建、测试与未验证项
+- [ ] 打包变更已通过 scripts/package.ps1 和 release-draft.ps1 -VerifyOnly 检查
+- [ ] 已排除产物、个人配置、路径、账号、认证信息及原始日志
+
+请将受控测试与游戏实测分开记录。手动工作流仅用于构建验证，不自动发布。

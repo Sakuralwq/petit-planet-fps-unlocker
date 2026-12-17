@@ -11,7 +11,7 @@ namespace PetitPlanetFpsUnlocker
     /// </summary>
     public static class DiagLogger
     {
-        public const string ToolVersion = "1.0.2";
+        public const string ToolVersion = "1.0.3";
         internal const long MaxLogFileBytes = 256 * 1024;
 
         private static readonly object _logLock = new object();
@@ -24,6 +24,7 @@ namespace PetitPlanetFpsUnlocker
             {
                 try
                 {
+                    if (AppLifetime.Isolated) return Path.Combine(AppLifetime.TestRoot, "diagnostics.log");
                     string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
                     if (!string.IsNullOrWhiteSpace(localAppData))
                     {
@@ -46,6 +47,12 @@ namespace PetitPlanetFpsUnlocker
                     return "diagnostics.log";
                 }
             }
+        }
+
+        // Keep local rotation and a bounded reader snapshot mutually exclusive.
+        internal static T SnapshotLogs<T>(Func<T> read)
+        {
+            lock (_logLock) return read();
         }
 
         internal static string GetLogFilePath()

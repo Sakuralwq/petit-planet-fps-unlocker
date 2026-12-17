@@ -1,4 +1,4 @@
-﻿$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Stop'
 
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path $csc)) {
@@ -36,9 +36,15 @@ try {
         /reference:System.Windows.Forms.dll `
         (Join-Path $testDir 'SelfTests.cs') `
         (Join-Path $testDir 'V4Tests.cs') `
+        (Join-Path $testDir 'SharedTests.cs') `
+        (Join-Path $testDir 'R3Tests.cs') `
+        (Join-Path $testDir 'R2Tests.cs') `
         (Join-Path $testDir 'V5Tests.cs') `
         (Join-Path $srcDir 'AssemblyInfo.cs') `
         (Join-Path $srcDir 'DiagLogger.cs') `
+        (Join-Path $srcDir 'SessionCommands.cs') `
+        (Join-Path $srcDir 'WindowsPlatform.cs') `
+        (Join-Path $srcDir 'UiContract.cs') `
         (Join-Path $srcDir 'AppConfig.cs') `
         (Join-Path $srcDir 'NativeMethods.cs') `
         (Join-Path $srcDir 'LaunchFiles.cs') `

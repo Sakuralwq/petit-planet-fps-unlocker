@@ -32,10 +32,16 @@ namespace PetitPlanetFpsUnlocker.Tests
             Console.WriteLine();
 
             string testLogDir = Path.Combine(Path.GetTempPath(), "pp_fps_diag_" + Guid.NewGuid().ToString("N"));
-            DiagLogger.SetLogFilePathForTesting(Path.Combine(testLogDir, "diagnostics.log"));
+            AppLifetime.Isolate(testLogDir);
 
             try
             {
+                RunTest("[103] ImportShared", TestImportShared);
+                RunTest("[103] ConflictShared", TestConflictShared);
+                RunTest("[103] SharedRevision", TestSharedRevision);
+                RunTest("[103] SharedRecovery", TestSharedRecovery);
+                RunTest("[103] SharedSessions", TestSharedSessions);
+                RunTest("[103] SharedOptions", TestSharedOptions);
                 RunTest("[v5 Unit] Unions, negative origins, mixed displays, gaps and overflow", TestRegions);
                 RunTest("[v5 Windows] Real window events, no focus, fallback and geometry", TestWindows);
                 RunTest("[v5 Windows] Multiple renderers, recreation and missing HWND", TestRenderers);
@@ -151,6 +157,23 @@ namespace PetitPlanetFpsUnlocker.Tests
                 RunTest("[Mock] Retry attaches only to original process", TestRetryMonitoring);
                 RunTest("[Mock concurrency] Tracked wait excludes disposal", TestTrackedWaitLifetime);
                 RunTest("[Unit] Error redaction preserves Win32 text", TestRedactionDiagnosticSuffix);
+                RunTest("[R2] ImportReceipt", TestR2ImportReceipt);
+                RunTest("[R2] InterruptedStage", TestR2InterruptedStage);
+                RunTest("[R2] ConflictChoice", TestR2ConflictChoice);
+                RunTest("[R2] StrictInput", TestR2StrictInput);
+                RunTest("[R2] Projection", TestR2Projection);
+                RunTest("[R2] Drain", TestR2Drain);
+                RunTest("[R2] CancelledScan", TestR2CancelledScan);
+                RunTest("[R2] LiteCloseState", TestR2LiteCloseState);
+                RunTest("[R2] OptionsInvalid", TestR2OptionsInvalid);
+                RunTest("[R2] AsyncStop", TestR2AsyncStop);
+                RunTest("[R2] ConflictRace", TestR2ConflictRace);
+                RunTest("[R3] DisplacedEdit", TestR3DisplacedEdit);
+                RunTest("[R3] InterruptedSave", TestR3InterruptedSave);
+                RunTest("[R3] StaleLimit", TestR3StaleLimit);
+                RunTest("[R3] Detached", TestR3Detached);
+                RunTest("[R3] Rejected", TestR3Rejected);
+                RunTest("[R3] MissingInstall", TestR3MissingInstall);
             }
             finally
             {
@@ -642,7 +665,7 @@ namespace PetitPlanetFpsUnlocker.Tests
                 Assert(slider.Minimum == 1 && slider.Maximum == 1000 && number.Minimum == 1 && number.Maximum == 1000,
                     "All controls share the configured range");
                 Assert(number.Value == 1000 && slider.Value == 1000, "Restore the maximum");
-                Assert(group.Text.Contains("1000 FPS") && form.Text.Contains("1.0.2") && !form.Text.Contains("-dev"), "Title and group keep units and version");
+                Assert(group.Text.Contains("1000 FPS") && DiagLogger.ToolVersion == "1.0.3" && form.Text.Contains(DiagLogger.ToolVersion) && form.Text.Contains("Lite"), "Title and group keep units and version");
                 AssertEqual(11,group.Controls.OfType<System.Windows.Forms.Button>().Count(),"All numeric presets");
                 foreach (int fps in new[] { 30, 60, 90, 120, 144, 165, 240, 360, 480, 600, 1000 })
                 {

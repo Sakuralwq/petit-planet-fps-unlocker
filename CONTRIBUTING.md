@@ -4,21 +4,33 @@
 
 ## 1. 开发环境搭建
 
-本项目刻意保持**零第三方依赖**，直接利用 Windows 10/11 系统自带的 64 位 `.NET Framework 4.8` 编译器（`csc.exe`）构建与测试，无需安装 Visual Studio 或额外的 .NET SDK。
-
-- **操作系统**：Windows 10 / Windows 11（64 位）
-- **工具**：PowerShell 5.1+（系统自带）、Git、任意文本编辑器（推荐 VS Code）
-
-### 本地编译与测试
+在 Windows x64 使用 Git 和 PowerShell 7。Lite 与共享测试使用 .NET Framework 4.8 的 x64 编译器，标准版还需要 .NET 10 SDK 和项目锁定的 NuGet 依赖。
 
 ```powershell
 git clone https://github.com/Sakuralwq/petit-planet-fps-unlocker.git
 cd petit-planet-fps-unlocker
-powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1
-powershell -ExecutionPolicy Bypass -File .\scripts\test.ps1
+./scripts/package.ps1 -Product ./dist/release
+./scripts/release-draft.ps1 -Product ./dist/release -VerifyOnly
 ```
 
-编译产物默认输出在 `dist\PetitPlanetFpsUnlocker.exe`（已在 `.gitignore` 中排除）。
+选择新输出目录，保留原有验收文件。只构建 Lite 可运行 ./scripts/build.ps1，默认生成 dist/PetitPlanetFpsUnlocker.exe。完整测试使用 ./scripts/test.ps1，须在授权的隔离环境执行。日志读取测试可单独运行 dotnet run --project qa/LogTests.csproj。
+
+附加配置契约测试可在仓库根目录运行。使用独立临时目录，避免测试间共享状态。
+
+```powershell
+$work = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))
+$oldTemp, $oldTmp = $env:TEMP, $env:TMP
+try {
+    $env:TEMP = $env:TMP = $work.FullName
+    $sources = Get-ChildItem src/*.cs -File | Where-Object Name -ne 'Program.cs'
+    & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /platform:x64 "/out:$work/contracts.exe" qa/Contracts.cs $sources.FullName
+    if ($LASTEXITCODE) { throw 'Compilation failed' }
+    & "$work/contracts.exe"
+    if ($LASTEXITCODE) { throw 'Contract check failed' }
+} finally {
+    $env:TEMP, $env:TMP = $oldTemp, $oldTmp
+}
+```
 
 ## 2. 目录结构
 
@@ -32,9 +44,9 @@ powershell -ExecutionPolicy Bypass -File .\scripts\test.ps1
 │   ├── DiagLogger.cs          # 本地诊断日志与路径脱敏
 │   ├── AssemblyInfo.cs        # 程序集版本和产品信息
 │   ├── NativeMethods.cs       # Win32 API P/Invoke 声明
-│   └── app.manifest           # UAC 管理员清单与高 DPI 适配
+│   └── app.manifest           # asInvoker 清单与高 DPI 适配
 ├── tests/
-│   └── SelfTests.cs           # 零依赖离线单元测试（PE 解析、边界与配置恢复）
+│   └── SelfTests.cs           # 自动化测试入口（PE 解析、边界与配置恢复）
 ├── scripts/
 │   ├── build.ps1              # 一键编译脚本
 │   └── test.ps1               # 一键运行自动化测试脚本
@@ -44,16 +56,12 @@ powershell -ExecutionPolicy Bypass -File .\scripts\test.ps1
 ## 3. 代码风格与规范
 
 - 遵循仓库根目录的 `.editorconfig`（UTF-8、4 空格缩进、LF 换行）。
-- 由于使用系统自带的 `.NET Framework 4.8 csc.exe` 编译，请保持源码兼容 **C# 5.0 语法**（例如：避免使用 C# 6+ 的字符串插值 `$"..."` 或自动属性初始化器 `= ...`），确保所有人都能零依赖一键编译通过。
+- Lite 和共享代码须兼容 C# 5，WinUI 项目使用 .NET 10 SDK。
 - 请勿在代码中硬编码任何个人本机路径、账号信息、固定游戏 RVA 偏移或第三方非开源代码。
 
-## 4. 游戏引擎更新后如何适配特征码
+## 4. 兼容性反馈
 
-如果游戏大版本更新后提示「未匹配到帧率特征码」或「签名不唯一」，通常是因为 `UnityPlayer.dll` 升级了 Unity 版本导致汇编特征变化：
-
-1. 分析新版本 `UnityPlayer.dll` 中 `Application.targetFrameRate` 的引用指令序列（可通过初始值为 `-1` 且被 `1.0f / targetFrameRate` 计算引用的全局变量快速确认）。
-2. 更新 `src/FpsUnlockerEngine.cs` 中的 `PrimaryPattern`（保持唯一性校验、`.data` 原始文件边界校验及 `-1` 初始值校验，不得硬编码静态 RVA）。
-3. 运行 `.\scripts\build.ps1` 与 `.\scripts\test.ps1`，并在本地游戏环境中确认生效后提交 PR，说明适配的 Unity 版本号。
+遇到不匹配或签名不唯一时停止操作。提供脱敏后的版本、错误码和最短复现步骤。不要提交游戏文件、账号信息、完整配置或原始日志。保留现有身份、签名、唯一性及边界检查。
 
 ## 5. 分支与提交规范
 
@@ -67,13 +75,31 @@ powershell -ExecutionPolicy Bypass -File .\scripts\test.ps1
 ## 6. Pull Request 流程
 
 1. Fork 本仓库并创建你的开发分支。
-2. 完成修改后，在本地运行 `.\scripts\build.ps1` 和 `.\scripts\test.ps1` 确认编译与自动化测试全部通过。
+2. 在符合条件的本地环境验证对应构建与测试，列出未运行项和失败原因。
 3. 确认 `git status` 中未包含 `config.ini`、`*.exe` 等本地产物或个人路径。
 4. 提交 PR 并按模板填写变更说明与测试结果，等待维护者审查和构建、测试通过后合并。
 
+## v1.0.3 双前端
+
+运行 pwsh -File scripts/build-standard.ps1 构建 x64 标准版。需要 .NET 10 SDK。锁文件固定 WinUI 3 投影与 Windows App Runtime 2.7.2 依赖。标准版使用系统桌面运行时，请保留完整目录。UI 与受控回归分别记录。SessionCommands.cs 负责共享命令，WinUI 子目录不进入 Lite 编译列表。双版本打包使用 scripts/package.ps1。手动工作流不负责公开发布。
+
+应用前端仅通过会话命令和 UI 状态投影管理业务操作。WindowsPlatform.cs 封装显示器和消息循环依赖。标准版还使用 WinForms 托盘和文件选择器。请保留程序清单中的 asInvoker。
+
+隔离界面测试使用独立进程级 TEMP/TMP 和 --offline-ui-test，数据写入该临时目录下的 PP-UI-103。每组使用新根目录。只有测试共享配置和互斥时才让两版使用同一测试目录。不要把离线界面测试计入正式入口验证。完整回归包含宿主安装信息查询和同名进程发现，须先确认测试机隔离边界。
+
+## 手动工作流
+
+.github/workflows/build.yml 只接受 workflow_dispatch。经授权后在 Windows 托管环境打包、测试并再次验包，上传 WinUI ZIP、Lite EXE 和 SHA256SUMS.txt。推送与标签不会触发自动发布。
+
 ## 发布核验
 
-1. 审核目标提交及工作流。仅在本地运行经审核的源码。执行 `pwsh -File scripts/build.ps1` 和 `pwsh -File scripts/test.ps1`，保留日志并确认全部通过。验证构建与已验收文件分目录保存。Actions 仅允许在获得托管执行授权后手动触发，只有只读构建验证，无发布权限。禁止在个人 Runner 执行不受信任的 PR。
-2. 复核源码快照、版本、已验收 EXE 的大小和独立记录的 SHA256。确认远程没有同名标签或 Release，获得授权后推送提交和对应标签。
-3. 在干净工作树运行 `pwsh -File scripts/release-draft.ps1 -Tag $tag -Product $folder -ExpectedHash $hash -ExpectedSize $bytes`，参数使用验收记录。脚本仅上传 EXE 和校验文件并创建草稿。查询失败或同名版本存在时停止，不覆盖。
-4. 将草稿附件下载到空目录，核对两项文件名、大小、SHA256、版本及标签指向。确认无误并取得发布授权后，使用 `gh release edit $tag --draft=false` 公开，再次下载并核验。任何异常均停止并报告。
+1. 审核源码、工作流和测试记录。仅在授权的隔离环境运行完整回归。验证构建与已验收产物分开保存。
+2. 确认工作树干净，核对目标提交、标签和远程发布状态。校验目录中的 WinUI ZIP、Lite EXE 与 SHA256SUMS.txt。下列变量分别取自正式版本和独立验收记录。$sumHash 是 SHA256SUMS.txt 自身的小写 SHA256，$folder 仅含三份附件。
+
+```powershell
+./scripts/release-draft.ps1 -Product $folder -ExpectedHash $sumHash -VerifyOnly
+# 取得发布授权且远端标签指向当前提交后创建草稿
+./scripts/release-draft.ps1 -Tag $tag -Product $folder -ExpectedHash $sumHash -ExpectedLiteSize $liteBytes -ExpectedZipSize $zipBytes
+```
+
+3. 从草稿重新下载三个附件，逐一比对名称、大小和 SHA256。经授权公开后再次下载核验。不要覆盖已有标签或替换已发布文件。

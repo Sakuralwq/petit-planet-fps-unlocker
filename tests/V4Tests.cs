@@ -457,7 +457,7 @@ namespace PetitPlanetFpsUnlocker.Tests
             using (var form = new MainForm(new AppConfig { AutoAttach=true, GamePath="" }))
             {
                 Assert(form.Handle != IntPtr.Zero,"Create real UI");
-                MainForm.FindCandidate find = delegate(out string reason, out ModuleResult failure) {
+                SessionCommands.FindCandidate find = delegate(out string reason, out ModuleResult failure) {
                     reason = null; failure = new ModuleResult(); return game;
                 };
                 int probes = 0;
