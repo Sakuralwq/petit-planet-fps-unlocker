@@ -23,6 +23,6 @@ body:
     id: extra
     attributes:
       label: 补充说明（可选）
-      description: 请注明 Lite 或 WinUI，截图请隐去账号、路径及其他个人信息。
+      description: 请注明建议适用于 PetitPlanet FPS Unlocker、Lite 还是两者。截图请隐去账号、路径及其他个人信息。
     validations:
       required: false

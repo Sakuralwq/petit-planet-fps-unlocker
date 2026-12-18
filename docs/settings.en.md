@@ -19,5 +19,5 @@ Both editions share %LOCALAPPDATA%\PetitPlanetFpsUnlocker\config.ini. A valid v1
 
 - **Local Diagnostic Log**: Stored at `%LOCALAPPDATA%\PetitPlanetFpsUnlocker\diagnostics.log` (rotated to `.1` at 256 KB). It records tool version, Unity version and verification status, PE parse results, RVA/module bounds, and error codes while redacting `%USERPROFILE%`, `Users` segments, and local drive directory paths, omitting `LaunchArgs`, and never making network requests.
 
-- Both editions stage changes beside the shared file and recheck its revision before replacement. If the file changed or replacement fails, Lite lets you keep editing or export a draft in the settings dialog. Standard offers a draft on exit.
+- Both editions stage changes beside the shared file and recheck its revision before replacement. If the file changed or replacement fails, Lite lets you keep editing or export a draft in the settings dialog. In the WinUI 3 interface, you can save a draft on exit.
 - **System Tray Support**: Automatically minimizes to the system tray on launch or window close, with a right-click menu for quick FPS switching or exiting.

@@ -20,7 +20,7 @@ body:
     attributes:
       label: 复现步骤
       placeholder: |
-        1. 打开 Lite 单文件或完整解压后的 WinUI 标准版
+        1. 直接运行 Lite，或完整解压 ZIP 后运行 PetitPlanetFpsUnlocker.exe
         2. 设置目标帧率为 120
         3. 点击启动游戏
         4. 出现错误提示：...
@@ -31,7 +31,7 @@ body:
     id: tool_version
     attributes:
       label: 工具版本
-      placeholder: 例如 v1.0.3 Lite / WinUI，或自行编译的 commit
+      placeholder: 例如 PetitPlanet FPS Unlocker v1.0.3 或 Lite v1.0.3，自行编译请填写 commit
     validations:
       required: true
 

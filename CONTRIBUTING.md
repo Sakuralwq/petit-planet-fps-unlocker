@@ -4,7 +4,7 @@
 
 ## 1. 开发环境搭建
 
-在 Windows x64 使用 Git 和 PowerShell 7。Lite 与共享测试使用 .NET Framework 4.8 的 x64 编译器，标准版还需要 .NET 10 SDK 和项目锁定的 NuGet 依赖。
+在 Windows x64 使用 Git 和 PowerShell 7。Lite 与共享测试使用 .NET Framework 4.8 的 x64 编译器，构建 WinUI 项目还需要 .NET 10 SDK 和项目锁定的 NuGet 依赖。
 
 ```powershell
 git clone https://github.com/Sakuralwq/petit-planet-fps-unlocker.git
@@ -81,20 +81,20 @@ try {
 
 ## v1.0.3 双前端
 
-运行 pwsh -File scripts/build-standard.ps1 构建 x64 标准版。需要 .NET 10 SDK。锁文件固定 WinUI 3 投影与 Windows App Runtime 2.7.2 依赖。标准版使用系统桌面运行时，请保留完整目录。UI 与受控回归分别记录。SessionCommands.cs 负责共享命令，WinUI 子目录不进入 Lite 编译列表。双版本打包使用 scripts/package.ps1。手动工作流不负责公开发布。
+运行 pwsh -File scripts/build-standard.ps1 构建 x64 的 WinUI 项目。需要 .NET 10 SDK。锁文件固定 WinUI 3 投影与 Windows App Runtime 2.7.2 依赖。程序使用系统桌面运行时，请保留完整目录。UI 与受控回归分别记录。SessionCommands.cs 负责共享命令，WinUI 子目录不进入 Lite 编译列表。双版本打包使用 scripts/package.ps1。手动工作流不负责公开发布。
 
-应用前端仅通过会话命令和 UI 状态投影管理业务操作。WindowsPlatform.cs 封装显示器和消息循环依赖。标准版还使用 WinForms 托盘和文件选择器。请保留程序清单中的 asInvoker。
+应用前端仅通过会话命令和 UI 状态投影管理业务操作。WindowsPlatform.cs 封装显示器和消息循环依赖。WinUI 项目还使用 WinForms 托盘和文件选择器。请保留程序清单中的 asInvoker。
 
 隔离界面测试使用独立进程级 TEMP/TMP 和 --offline-ui-test，数据写入该临时目录下的 PP-UI-103。每组使用新根目录。只有测试共享配置和互斥时才让两版使用同一测试目录。不要把离线界面测试计入正式入口验证。完整回归包含宿主安装信息查询和同名进程发现，须先确认测试机隔离边界。
 
 ## 手动工作流
 
-.github/workflows/build.yml 只接受 workflow_dispatch。经授权后在 Windows 托管环境打包、测试并再次验包，上传 标准版 ZIP、Lite EXE 和 SHA256SUMS.txt。推送与标签不会触发自动发布。
+.github/workflows/build.yml 只接受 workflow_dispatch。经授权后在 Windows 托管环境打包、测试并再次验包，上传 ZIP、Lite EXE 和 SHA256SUMS.txt。推送与标签不会触发自动发布。
 
 ## 发布核验
 
 1. 审核源码、工作流和测试记录。仅在授权的隔离环境运行完整回归。验证构建与已验收产物分开保存。
-2. 确认工作树干净，核对目标提交、标签和远程发布状态。校验目录中的 标准版 ZIP、Lite EXE 与 SHA256SUMS.txt。下列变量分别取自正式版本和独立验收记录。$sumHash 是 SHA256SUMS.txt 自身的小写 SHA256，$folder 仅含三份附件。
+2. 确认工作树干净，核对目标提交、标签和远程发布状态。校验目录中的 ZIP、Lite EXE 与 SHA256SUMS.txt。下列变量分别取自正式版本和独立验收记录。$sumHash 是 SHA256SUMS.txt 自身的小写 SHA256，$folder 仅含三份附件。
 
 ```powershell
 ./scripts/release-draft.ps1 -Product $folder -ExpectedHash $sumHash -VerifyOnly
