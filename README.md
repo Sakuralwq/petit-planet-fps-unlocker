@@ -11,9 +11,9 @@
 ## 下载哪个版本？
 
 - **[下载 Lite · 单文件 EXE](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.3/PetitPlanetFpsUnlocker-v1.0.3-Lite-x64.exe)**　只想调帧率，选这个就够了。下载后直接打开。
-- **[下载 ZIP](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.3/PetitPlanetFpsUnlocker-v1.0.3-x64.zip)**　想按类别调整设置、查看日志，选这个。完整解压后运行 `PetitPlanetFpsUnlocker.exe`。
+- **[下载标准版 · ZIP](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.3/PetitPlanetFpsUnlocker-v1.0.3-x64.zip)**　想按类别调整设置、查看日志，选这个。完整解压后运行 `PetitPlanetFpsUnlocker.exe`。
 
-两版适用于 Windows x64，共用设置。Lite 需要 .NET Framework 4.8，运行 ZIP 中的程序需要 Windows 10 build 19041+、.NET 10 桌面运行时和 Windows App Runtime。[运行库下载与安装说明](docs/setup.md)
+两版适用于 Windows x64，共用设置。Lite 需要 .NET Framework 4.8，标准版需要 Windows 10 build 19041+、.NET 10 桌面运行时和 Windows App Runtime。[运行库下载与安装说明](docs/setup.md)
 
 [SHA256SUMS.txt](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.3/SHA256SUMS.txt) · [校验下载文件](docs/setup.md)
 
