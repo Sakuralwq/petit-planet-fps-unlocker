@@ -1,6 +1,6 @@
 ## v1.0.3 · 选择一个版本下载
 
-只想快速调帧率，下载 **[Lite x64 EXE](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.3/PetitPlanetFpsUnlocker-v1.0.3-Lite-x64.exe)** 直接运行。需要分类设置和日志查看器，下载 **[WinUI x64 ZIP](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.3/PetitPlanetFpsUnlocker-v1.0.3-WinUI-x64.zip)**，完整解压后运行 `PetitPlanetFpsUnlocker.exe`。两版共用设置，切换前请从托盘退出。
+只想快速调帧率，下载 **[Lite x64 EXE](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.3/PetitPlanetFpsUnlocker-v1.0.3-Lite-x64.exe)** 直接运行。需要分类设置和日志查看器，下载 **[标准版 x64 ZIP](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.3/PetitPlanetFpsUnlocker-v1.0.3-x64.zip)**，完整解压后运行 `PetitPlanetFpsUnlocker.exe`。两版共用设置，切换前请从托盘退出。
 
 ## 本次更新
 

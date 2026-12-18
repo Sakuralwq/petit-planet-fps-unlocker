@@ -89,12 +89,12 @@ try {
 
 ## 手动工作流
 
-.github/workflows/build.yml 只接受 workflow_dispatch。经授权后在 Windows 托管环境打包、测试并再次验包，上传 WinUI ZIP、Lite EXE 和 SHA256SUMS.txt。推送与标签不会触发自动发布。
+.github/workflows/build.yml 只接受 workflow_dispatch。经授权后在 Windows 托管环境打包、测试并再次验包，上传 标准版 ZIP、Lite EXE 和 SHA256SUMS.txt。推送与标签不会触发自动发布。
 
 ## 发布核验
 
 1. 审核源码、工作流和测试记录。仅在授权的隔离环境运行完整回归。验证构建与已验收产物分开保存。
-2. 确认工作树干净，核对目标提交、标签和远程发布状态。校验目录中的 WinUI ZIP、Lite EXE 与 SHA256SUMS.txt。下列变量分别取自正式版本和独立验收记录。$sumHash 是 SHA256SUMS.txt 自身的小写 SHA256，$folder 仅含三份附件。
+2. 确认工作树干净，核对目标提交、标签和远程发布状态。校验目录中的 标准版 ZIP、Lite EXE 与 SHA256SUMS.txt。下列变量分别取自正式版本和独立验收记录。$sumHash 是 SHA256SUMS.txt 自身的小写 SHA256，$folder 仅含三份附件。
 
 ```powershell
 ./scripts/release-draft.ps1 -Product $folder -ExpectedHash $sumHash -VerifyOnly

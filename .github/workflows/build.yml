@@ -37,7 +37,7 @@ jobs:
         with:
           name: PetitPlanetFpsUnlocker-win-x64
           path: |
-            dist/release/PetitPlanetFpsUnlocker-v1.0.3-WinUI-x64.zip
+            dist/release/PetitPlanetFpsUnlocker-v1.0.3-x64.zip
             dist/release/PetitPlanetFpsUnlocker-v1.0.3-Lite-x64.exe
             dist/release/SHA256SUMS.txt
           if-no-files-found: error

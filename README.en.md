@@ -11,7 +11,7 @@ Set a **1–1000 FPS** cap for Petit Planet on Windows. You can change it while 
 ## Choose a download
 
 - **[Lite · single EXE](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.3/PetitPlanetFpsUnlocker-v1.0.3-Lite-x64.exe)** — For quick FPS changes. Open the downloaded file directly.
-- **[Standard · ZIP](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.3/PetitPlanetFpsUnlocker-v1.0.3-WinUI-x64.zip)** — For grouped settings and a built-in log viewer. Extract the entire archive and run `PetitPlanetFpsUnlocker.exe`.
+- **[Standard · ZIP](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.3/PetitPlanetFpsUnlocker-v1.0.3-x64.zip)** — For grouped settings and a built-in log viewer. Extract the entire archive and run `PetitPlanetFpsUnlocker.exe`.
 
 Both editions share settings and require Windows x64. Lite uses .NET Framework 4.8. Standard requires Windows 10 build 19041+, .NET 10 Desktop Runtime and Windows App Runtime. [Runtime downloads and setup](docs/setup.en.md)
 

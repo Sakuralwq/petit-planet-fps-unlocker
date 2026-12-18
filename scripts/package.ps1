@@ -8,7 +8,7 @@ $lite = Join-Path $work 'PetitPlanetFpsUnlocker.exe'
 & "$PSScriptRoot/build-standard.ps1" -OutputPath $std
 Copy-Item -LiteralPath "$PSScriptRoot/启动说明.txt" -Destination $std
 $dir = (New-Item -Type Directory -Path $Product).FullName
-$names = 'PetitPlanetFpsUnlocker-v1.0.3-WinUI-x64.zip','PetitPlanetFpsUnlocker-v1.0.3-Lite-x64.exe'
+$names = 'PetitPlanetFpsUnlocker-v1.0.3-x64.zip','PetitPlanetFpsUnlocker-v1.0.3-Lite-x64.exe'
 [IO.Compression.ZipFile]::CreateFromDirectory($std,(Join-Path $dir $names[0]))
 Copy-Item -LiteralPath $lite -Destination (Join-Path $dir $names[1])
 $lines = foreach ($name in $names) {

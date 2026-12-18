@@ -10,7 +10,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $repo = 'Sakuralwq/petit-planet-fps-unlocker'
-$names = 'PetitPlanetFpsUnlocker-v1.0.3-WinUI-x64.zip','PetitPlanetFpsUnlocker-v1.0.3-Lite-x64.exe','SHA256SUMS.txt'
+$names = 'PetitPlanetFpsUnlocker-v1.0.3-x64.zip','PetitPlanetFpsUnlocker-v1.0.3-Lite-x64.exe','SHA256SUMS.txt'
 $assets = foreach ($name in $names) { (Get-Item -LiteralPath (Join-Path $Product $name)).FullName }
 if (@(Get-ChildItem -LiteralPath $Product -Force).Count -ne 3) { throw 'Unexpected files' }
 $lines = foreach ($path in $assets[0,1]) {
