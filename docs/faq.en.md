@@ -20,3 +20,9 @@ That means the game updated its `UnityPlayer.dll` engine binary and the tool abo
 
 ### 5. How can I recover from a monitoring error?
 Monitoring errors stop writes. Retry uses the original process handle and revalidates the files and images.
+
+### 6. Which scenarios still need verification?
+
+- Multi-monitor setups and exclusive fullscreen in v1.0.2 still need verification. [Issue #1](https://github.com/Sakuralwq/petit-planet-fps-unlocker/issues/1) tracks the interruption after about 85 seconds and monitoring across scenes.
+- Long-term resource usage, permission combinations and official multi-instance support (error 0100) remain unverified.
+- See the [setup guide](setup.en.md) for the v1.0.4 installer recovery status.
