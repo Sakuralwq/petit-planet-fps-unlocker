@@ -1,5 +1,15 @@
 # Setup, runtimes and permissions
 
+## Compatibility and requirements
+
+| Edition | Requirements |
+|---|---|
+| Lite (v1.0.3 and v1.0.4) | Windows x64 and [.NET Framework 4.8](https://dotnet.microsoft.com/en-us/download/dotnet-framework/net48) |
+| Standard (v1.0.3) | Windows 10 build 19041+ x64, [.NET 10 Desktop Runtime x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) and [Windows App Runtime x64](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/downloads) |
+| Standard Setup and ZIP (v1.0.4) | Windows 10 build 19041+ x64, [.NET 10 Runtime x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) and [Windows App Runtime x64](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/downloads) |
+
+Windows App Runtime 2.7.2 was tested. The minimum patch version is unknown.
+
 ## 1.0.4
 
 Installer recovery scenarios have not been fully tested on Windows.
