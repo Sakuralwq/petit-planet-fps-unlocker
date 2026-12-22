@@ -21,12 +21,12 @@
 
 **还是只有 60 帧？** 先在游戏的「设置 → 图像」中检查垂直同步。工具设置的是帧率上限，实际帧率还取决于硬件和画质。[更多常见问题](docs/faq.md)
 
-### 兼容性与运行环境 · Compatibility & Requirements
+### 兼容性与运行环境
 
-| 版本 · Edition | 运行环境 · Requirements |
+| 版本 | 运行环境 |
 |---|---|
 | Lite | Windows x64 · [.NET Framework 4.8](https://dotnet.microsoft.com/en-us/download/dotnet-framework/net48) |
-| 标准版 · Standard (WinUI 3) | Windows 10 build 19041+ x64 · [.NET 10 Runtime x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) · [Windows App Runtime x64](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/downloads) (2.7.2 tested) |
+| 标准版（WinUI 3） | Windows 10 x64（内部版本 19041 及以上） · [.NET 10 运行时 x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) · [Windows 应用运行时 x64](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/downloads)（已测试版本 2.7.2） |
 
 ## 进一步了解
 

@@ -21,12 +21,12 @@
 
 **Still at 60 FPS?** Check VSync under **Settings → Graphics** in the game. The tool sets an upper limit. Actual FPS also depends on your hardware and graphics settings. [More troubleshooting](docs/faq.en.md)
 
-### 兼容性与运行环境 · Compatibility & Requirements
+### Compatibility & Requirements
 
-| 版本 · Edition | 运行环境 · Requirements |
+| Edition | Requirements |
 |---|---|
 | Lite | Windows x64 · [.NET Framework 4.8](https://dotnet.microsoft.com/en-us/download/dotnet-framework/net48) |
-| 标准版 · Standard (WinUI 3) | Windows 10 build 19041+ x64 · [.NET 10 Runtime x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) · [Windows App Runtime x64](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/downloads) (2.7.2 tested) |
+| Standard (WinUI 3) | Windows 10 build 19041+ x64 · [.NET 10 Runtime x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) · [Windows App Runtime x64](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/downloads) (2.7.2 tested) |
 
 ## Learn more
 
