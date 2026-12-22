@@ -4,6 +4,8 @@
 
 <h1 align="center">星布谷地帧率解锁工具</h1>
 
+![Release](https://img.shields.io/github/v/release/Sakuralwq/petit-planet-fps-unlocker) ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-brightgreen) ![Language](https://img.shields.io/badge/Language-C%23-68217A) ![FPS](https://img.shields.io/badge/FPS-1--1000-orange) ![License](https://img.shields.io/badge/License-MIT-orange)
+
 简体中文 · [English](README.en.md) · [v1.0.4](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/tag/v1.0.4)
 
 [标准版 x64 Setup](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.4/PetitPlanetFpsUnlocker-v1.0.4-Setup-x64.exe) · [Lite x64 EXE](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.4/PetitPlanetFpsUnlocker-v1.0.4-Lite-x64.exe) · [标准版 x64 ZIP](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.4/PetitPlanetFpsUnlocker-v1.0.4-x64.zip)
