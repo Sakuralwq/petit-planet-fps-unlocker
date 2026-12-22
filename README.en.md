@@ -11,7 +11,7 @@
 - **FPS control** · Set a 1–1000 FPS cap, adjust it live and attach to a running game manually or automatically.
 - **Background FPS** · Lower the cap when the game is minimized, hidden or fully covered. Restore it when the game becomes visible again.
 - **Display and window** · Choose windowed or borderless mode, request exclusive fullscreen at launch, select a monitor, position and resize the window, and set a custom resolution.
-- **UI visibility** · In Standard, press a hotkey to hide or restore the main game UI.
+- **Hide the HUD** · In Standard, press a hotkey to hide or restore the main game UI.
 
 ## How to use
 
