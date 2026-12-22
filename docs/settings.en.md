@@ -1,8 +1,51 @@
-# Migration, settings and logs
+# Migration, FPS and logs
 
-[« Home](../README.en.md) · [简体中文](settings.md)
+[Home](../README.en.md) · [All guides](README.en.md) · [简体中文](settings.md)
 
-Both editions share %LOCALAPPDATA%\PetitPlanetFpsUnlocker\config.ini. A valid v1.0.2 config.ini next to the executable is copied once if the destination is missing. If you move the app, bring the old file to the new folder before first launch. Keep the original to roll back. On an import conflict, keep the shared settings with the portable original intact, or exit and review both copies. Invalid fields fall back to defaults. Keep unknown key=value entries. Relative game paths are rejected.
+Open `%LOCALAPPDATA%\PetitPlanetFpsUnlocker` in File Explorer. To back up your settings, exit the tool via the tray and copy the entire folder.
+
+| File | Purpose |
+| --- | --- |
+| `config.ini` | Shared game path and FPS target, separate language preferences |
+| `hud.ini` | Standard only. Stores the experimental HUD shortcut (`HudHotkeyVk` and `HudHotkeyMods`). Visibility resets for each game process. |
+| `diagnostics.log` | Local diagnostic log. Rotates to `diagnostics.log.1` above 256 KB. |
+| `display-recovery.dat` | Recovery record for temporary desktop mode changes |
+
+<a id="migrate"></a>
+
+## Migrate from v1.0.2
+
+1. Exit the old version. Copy its `config.ini` beside the new executable and keep the original.
+2. Launch the new version. It imports valid settings if the shared file is missing.
+3. If both copies conflict, keep the shared settings or exit and compare the files before merging. Invalid fields fall back to defaults. Preserve unknown keys and use an absolute game path.
+
+<a id="fps"></a>
+
+## Adjust FPS
+
+The default v1.0.4 presets are 60, 90, 120, 240, 360 and 480 FPS. Standard lets you edit presets. While playing, switch via the tray or enter an integer from 1 to 1000. Press Enter or leave the field to confirm. Esc restores the last valid value. Each arrow changes the cap by 1 FPS. The displayed value is the cap.
+
+<a id="save"></a>
+
+## Automatic saving and conflicts
+
+Standard saves background FPS, display and automation settings when you select an option or confirm a number. The tool checks for external changes before replacing the file. If saving fails, keep editing or save a draft in Lite. Standard lets you save a copy on exit. Compare the files before reopening the tool and merging edits.
+
+<a id="display"></a>
+
+## Restore display settings
+
+If a recovery record remains, exit the original game normally, reconnect the original monitor and reopen the tool. Keep any deliberate desktop changes. Back up unreadable records before reporting them. Check display warnings and FPS monitoring status separately.
+
+<a id="logs"></a>
+
+## Share diagnostic logs
+
+Local logs include versions, file checks, module boundaries and error codes. The tool masks common local paths and omits raw launch arguments. Standard can filter and export logs to a new file. Check for personal details before sharing relevant excerpts.
+
+<a id="keys"></a>
+
+## Common settings
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -10,22 +53,10 @@ Both editions share %LOCALAPPDATA%\PetitPlanetFpsUnlocker\config.ini. A valid v1
 | `TargetFps` | int | `120` | Target frame rate (`1`–`1000`) |
 | `MinimizeOnLaunch` | bool | `True` | Automatically hide to the system tray after launching the game |
 | `MinimizeToTrayOnClose` | bool | `True` | Hide to tray when clicking the window close button (exit via tray menu) |
-| `LaunchArgs` | string | Empty | Optional command-line arguments passed to the game (e.g., `-popupwindow`; CR/LF/NUL and unmatched quotes are rejected) |
-| AutoAttach / AutoClose / ReduceBackground | bool | False | Discovery, automatic exit, background limit |
-| BackgroundFps | int | 30 | Background cap, 1–1000 |
-| WindowMode / MonitorId / Priority | mixed | Unchanged, primary, preserve priority | Display and priority |
-| CustomMode / ChangeDesktop | bool | False | Custom size and temporary desktop mode |
-| Width / Height / Refresh | int | 1920 / 1080 / 60 | Used for custom modes |
-
-- **Local Diagnostic Log**: Stored at `%LOCALAPPDATA%\PetitPlanetFpsUnlocker\diagnostics.log` (rotated to `.1` at 256 KB). It records tool version, Unity version and verification status, PE parse results, RVA/module bounds, and error codes while redacting `%USERPROFILE%`, `Users` segments, and local drive directory paths, omitting `LaunchArgs`, and never making network requests.
-
-- Both editions stage changes beside the shared file and recheck its revision before replacement. If the file changed or replacement fails, Lite lets you keep editing or export a draft in the settings dialog. In the WinUI 3 interface, you can save a draft on exit.
-- **System Tray Support**: Automatically minimizes to the system tray on launch or window close, with a right-click menu for quick FPS switching or exiting.
-
-## 1.0.4
-
-MainLanguage and LiteLanguage are independent. Empty follows the system. The game path and integer FPS target remain shared. Background FPS options under Frame rate, and options under Display and Automation in the main app save on selection or numeric confirmation. When settings change externally, reopen the tool and reconcile edits before retrying. A display warning can coexist with an active FPS session.
-
-Back up %LOCALAPPDATA%\PetitPlanetFpsUnlocker before troubleshooting. If display-recovery.dat is pending, exit the previous game normally, reconnect the original monitor and reopen the tool. Preserve any deliberate desktop changes. Keep an unreadable record for diagnostics. Export redacted logs to a new filename and review the result before sharing.
-
-The main edition's experimental Game HUD stores only hotkey preferences in a separate `%LOCALAPPDATA%\PetitPlanetFpsUnlocker\hud.ini` (`HudHotkeyVk` / `HudHotkeyMods`; hidden intent is never persisted). Lite never reads or writes this file.
+| `LaunchArgs` | string | `Empty` | Optional command-line arguments passed to the game (e.g., `-popupwindow`; CR/LF/NUL and unmatched quotes are rejected) |
+| `AutoAttach` / `AutoClose` / `ReduceBackground` | bool | `False` | Discovery, automatic exit, background limit |
+| `BackgroundFps` | int | 30 | Background cap, 1–1000 |
+| `WindowMode` / `MonitorId` / `Priority` | mixed | Unchanged, primary, preserve priority | Display and priority |
+| `CustomMode` / `ChangeDesktop` | bool | `False` | Custom size and temporary desktop mode |
+| `Width` / `Height` / `Refresh` | int | 1920 / 1080 / 60 | Used for custom modes |
+| `MainLanguage` / `LiteLanguage` | string | Empty | Language for Standard and Lite respectively. Empty follows the system. |

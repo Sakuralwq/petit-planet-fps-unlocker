@@ -18,9 +18,9 @@ Installer recovery scenarios have not been fully tested on Windows. Choose the Z
 - **[Lite · single EXE](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.4/PetitPlanetFpsUnlocker-v1.0.4-Lite-x64.exe)** — For quick FPS changes. Open the downloaded file directly.
 - **[Standard · ZIP](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.4/PetitPlanetFpsUnlocker-v1.0.4-x64.zip)** — For grouped settings and a built-in log viewer. Extract the entire archive and run `PetitPlanetFpsUnlocker.exe`.
 
-All packages share settings and require Windows x64. Lite uses .NET Framework 4.8. Standard requires Windows 10 build 19041+, .NET 10 Runtime x64 and Windows App Runtime. [Runtime downloads and setup](docs/setup.en.md)
+All packages share settings and require Windows x64. Lite uses .NET Framework 4.8. Standard requires Windows 10 build 19041+, .NET 10 Runtime x64 and Windows App Runtime. [Runtime downloads and setup](docs/setup.en.md#requirements)
 
-[SHA256SUMS.txt](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.4/SHA256SUMS.txt) · [Verify your download](docs/setup.en.md)
+[SHA256SUMS.txt](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.4/SHA256SUMS.txt) · [Verify your download](docs/setup.en.md#verify)
 
 ## Get started
 
@@ -34,6 +34,6 @@ Closing the window hides it in the system tray by default. Exit via the tray bef
 
 ## Learn more
 
-[Migration, settings and logs](docs/settings.en.md) · [How it works and file checks](docs/technical.en.md) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/Sakuralwq/petit-planet-fps-unlocker/issues)
+[All guides](docs/README.en.md) · [Migration, settings and logs](docs/settings.en.md) · [How it works and file checks](docs/technical.en.md) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/Sakuralwq/petit-planet-fps-unlocker/issues)
 
 This tool changes a frame rate parameter in the running game without editing game files. Third-party tools may trigger enforcement in online games. Use at your own risk. [MIT license](LICENSE)
