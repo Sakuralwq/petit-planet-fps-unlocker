@@ -13,6 +13,18 @@
 - **Display and window** · Choose windowed or borderless mode, request exclusive fullscreen at launch, select a monitor, position and resize the window, and set a custom resolution.
 - **Hide the HUD** · Standard lets you hide or restore the main game UI with a hotkey. Enabling this experimental feature loads a DLL into the game process.
 
-> Third-party tools may trigger game protection systems. Use at your own risk.
+## How to use
 
-[All guides](docs/README.en.md) · [Installation](docs/setup.en.md) · [Migration](docs/settings.en.md) · [FAQ](docs/faq.en.md) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/Sakuralwq/petit-planet-fps-unlocker/issues) · [MIT license](LICENSE)
+1. Open the tool, click **Browse** and select `PetitPlanet.exe` in your game folder.
+2. Choose a preset such as **120 FPS**, or enter a value directly.
+3. Click **Launch & unlock**. If the game is already running, click **Attach**.
+
+**Still at 60 FPS?** Check VSync under **Settings → Graphics** in the game. The tool sets an upper limit. Actual FPS also depends on your hardware and graphics settings. [More troubleshooting](docs/faq.en.md)
+
+> This project is for learning and technical discussion only. Use it at your own risk.
+
+## Learn more
+
+[All guides](docs/README.en.md) · [Migration, settings and logs](docs/settings.en.md) · [How it works and file checks](docs/technical.en.md) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/Sakuralwq/petit-planet-fps-unlocker/issues)
+
+This tool changes the frame rate parameter in the running game without modifying game files. Using third-party tools in online games may trigger enforcement measures. Use at your own risk. [MIT license](LICENSE)

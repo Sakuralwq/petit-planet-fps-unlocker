@@ -13,6 +13,18 @@
 - **显示与窗口** · 支持窗口、无边框模式及启动时请求独占全屏，可指定显示器、窗口位置和尺寸，并自定义分辨率。
 - **游戏界面隐藏** · 标准版支持通过快捷键隐藏或恢复游戏主界面 UI，属于实验性功能，启用后会向游戏进程加载 DLL。
 
-> 第三方工具可能触发游戏风控，请自行评估风险。
+## 怎么用
 
-[文档目录](docs/README.md) · [安装说明](docs/setup.md) · [配置迁移](docs/settings.md) · [常见问题](docs/faq.md) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/Sakuralwq/petit-planet-fps-unlocker/issues) · [MIT 许可](LICENSE)
+1. 打开工具，点击「浏览」，选择游戏目录里的 `PetitPlanet.exe`。
+2. 选择一个帧率预设，例如 **120 FPS**，也可以直接输入数值。
+3. 点击「启动并解锁」。如果游戏已经打开，选择「接管已运行游戏」。
+
+**还是只有 60 帧？** 先在游戏的「设置 → 图像」中检查垂直同步。工具设置的是帧率上限，实际帧率还取决于硬件和画质。[更多常见问题](docs/faq.md)
+
+> 本项目仅供学习与技术交流使用，请自行评估风险。
+
+## 进一步了解
+
+[文档目录](docs/README.md) · [从旧版迁移设置与查看日志](docs/settings.md) · [工作原理与文件校验](docs/technical.md) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/Sakuralwq/petit-planet-fps-unlocker/issues)
+
+本工具在运行时修改游戏进程中的帧率参数，不改写游戏文件。联网游戏使用第三方工具可能触发风控，请自行评估风险。[MIT 许可](LICENSE)
