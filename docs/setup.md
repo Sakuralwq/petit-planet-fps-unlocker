@@ -1,5 +1,15 @@
 # 安装、运行库与权限
 
+## 兼容性与运行环境
+
+| 版本 | 运行环境 |
+|---|---|
+| Lite（v1.0.3 和 v1.0.4） | Windows x64、[.NET Framework 4.8](https://dotnet.microsoft.com/en-us/download/dotnet-framework/net48) |
+| 标准版（v1.0.3） | Windows 10 build 19041 或更高版本的 x64 系统、[.NET 10 Desktop Runtime x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0)、[Windows App Runtime x64](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/downloads) |
+| 标准版 Setup 和 ZIP（v1.0.4） | Windows 10 build 19041 或更高版本的 x64 系统、[.NET 10 Runtime x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0)、[Windows App Runtime x64](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/downloads) |
+
+Windows App Runtime 已验证版本为 2.7.2，最低补丁版本尚未确定。
+
 ## 1.0.4
 
 安装器异常恢复流程尚未完成实机验收。
