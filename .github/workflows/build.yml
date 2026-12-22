@@ -22,7 +22,7 @@ jobs:
 
       - name: Build and package both editions
         shell: pwsh
-        run: ./scripts/package.ps1 -Product ./dist/release
+        run: ./scripts/package.ps1 -Product ./dist/release -PortableOnly
 
       - name: Run automated tests
         shell: pwsh
@@ -32,12 +32,26 @@ jobs:
         shell: pwsh
         run: ./scripts/release-draft.ps1 -Product ./dist/release -VerifyOnly
 
+      - name: Resolve versioned artifact paths
+        shell: pwsh
+        run: |
+          . ./scripts/version.ps1
+          $zip = "dist/release/$prefix-x64.zip"
+          $lite = "dist/release/$prefix-Lite-x64.exe"
+          $sums = "dist/release/SHA256SUMS.txt"
+          foreach ($f in @($zip, $lite, $sums)) {
+            if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { throw "Missing artifact: $f" }
+          }
+          "ZIP_PATH=$zip" >> $env:GITHUB_ENV
+          "LITE_PATH=$lite" >> $env:GITHUB_ENV
+          "SUMS_PATH=$sums" >> $env:GITHUB_ENV
+
       - name: Upload build artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: PetitPlanetFpsUnlocker-win-x64
           path: |
-            dist/release/PetitPlanetFpsUnlocker-v1.0.3-x64.zip
-            dist/release/PetitPlanetFpsUnlocker-v1.0.3-Lite-x64.exe
-            dist/release/SHA256SUMS.txt
+            ${{ env.ZIP_PATH }}
+            ${{ env.LITE_PATH }}
+            ${{ env.SUMS_PATH }}
           if-no-files-found: error

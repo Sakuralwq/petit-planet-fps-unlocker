@@ -236,10 +236,20 @@ namespace PetitPlanetFpsUnlocker
             cursor = 0;
             var relocations = new HashSet<uint>();
             if (!ReadRelocations(relocations)) return false;
+            uint[] sortedRelocs = relocations.Count == 0 ? new uint[0] : new uint[relocations.Count];
+            if (sortedRelocs.Length > 0)
+            {
+                relocations.CopyTo(sortedRelocs);
+                Array.Sort(sortedRelocs);
+            }
             long delta = unchecked(image.ToInt64() - BitConverter.ToInt64(headers, optional + 24));
             uint imports = Field(optional + 108) > 12 ? Field(optional + 208) : 0;
             uint importSize = Field(optional + 108) > 12 ? Field(optional + 212) : 0;
-            byte[] remote = new byte[65536];
+            // Stream-verify executable sections in 64 KB chunks to avoid multi-tens-of-MB LOH allocations.
+            const int ChunkSize = 65536;
+            byte[] remote = new byte[ChunkSize];
+            byte[] expected = new byte[ChunkSize];
+            byte[] fixupBytes = new byte[8];
             int compared = 0;
             bool hasText = false;
             for (int s = sectionStart; s < headers.Length; s += 40)
@@ -251,40 +261,84 @@ namespace PetitPlanetFpsUnlocker
                 if (section == ".text") hasText = true;
                 uint rva = Field(s + 12);
                 uint length = Math.Min(Field(s + 8), Field(s + 16));
+                uint rawOffset = Field(s + 20);
                 if ((Field(s + 36) & 0x80000000) != 0 || length == 0 || length > 128 * 1024 * 1024 ||
-                    (ulong)rva + length > imageSize) return false;
-                byte[] expected = new byte[length];
-                if (!ReadFile(Field(s + 20), expected, expected.Length)) return false;
-                foreach (uint fixup in relocations)
+                    (ulong)rva + length > imageSize || (long)rawOffset + length > file.Length) return false;
+
+                // Validate relocation bounds against this section and locate first relocation overlapping it.
+                int relStartIdx = 0;
+                while (relStartIdx < sortedRelocs.Length && sortedRelocs[relStartIdx] < rva) relStartIdx++;
+                uint secEnd = rva + length;
+                int relEndIdx = relStartIdx;
+                while (relEndIdx < sortedRelocs.Length && sortedRelocs[relEndIdx] < secEnd)
                 {
-                    if (fixup < rva || fixup >= rva + length) continue;
-                    int index = (int)(fixup - rva);
-                    if (index + 8 > expected.Length) return false;
-                    long relocated = unchecked(BitConverter.ToInt64(expected, index) + delta);
-                    Buffer.BlockCopy(BitConverter.GetBytes(relocated), 0, expected, index, 8);
+                    if ((ulong)sortedRelocs[relEndIdx] + 8UL > secEnd) return false;
+                    relEndIdx++;
                 }
-                for (int i = 0; i < expected.Length; i += remote.Length)
+
+                // Precompute sample windows matching the original Remember() sampling distribution.
+                int window = Math.Min(scratch.Length, (int)length);
+                int windows = Math.Min(8, ((int)length + window - 1) / window);
+                int[] winStarts = new int[windows];
+                byte[][] winBufs = new byte[windows][];
+                for (int k = 0; k < windows; k++)
                 {
-                    int count = Math.Min(remote.Length, expected.Length - i);
-                    IntPtr address = IntPtr.Add(image, (int)rva + i);
+                    winStarts[k] = ((int)length - window) * k / Math.Max(1, windows - 1);
+                    winBufs[k] = new byte[window];
+                }
+
+                int relCursor = relStartIdx;
+                int totalLen = (int)length;
+                for (int i = 0; i < totalLen; i += ChunkSize)
+                {
+                    int count = Math.Min(ChunkSize, totalLen - i);
+                    if (!ReadFile((long)rawOffset + i, expected, count)) return false;
+
+                    uint chunkRva = rva + (uint)i;
+                    uint chunkEndRva = chunkRva + (uint)count;
+                    // Apply any relocations that start before this chunk and spill into it.
+                    for (int r = relCursor; r < relEndIdx; r++)
+                    {
+                        uint fixup = sortedRelocs[r];
+                        if (fixup >= chunkEndRva) break;
+                        if (fixup + 8U <= chunkRva) { relCursor = r + 1; continue; }
+                        long filePos = (long)rawOffset + (fixup - rva);
+                        if (!ReadFile(filePos, fixupBytes, 8)) return false;
+                        long relocated = unchecked(BitConverter.ToInt64(fixupBytes, 0) + delta);
+                        for (int b = 0; b < 8; b++)
+                        {
+                            uint byteRva = fixup + (uint)b;
+                            if (byteRva >= chunkRva && byteRva < chunkEndRva)
+                                expected[byteRva - chunkRva] = (byte)((relocated >> (8 * b)) & 0xFF);
+                        }
+                    }
+
+                    // Fill any overlapping sample window slices with post-relocation expected bytes.
+                    for (int k = 0; k < windows; k++)
+                    {
+                        int ws = winStarts[k];
+                        int we = ws + window;
+                        int os = Math.Max(i, ws);
+                        int oe = Math.Min(i + count, we);
+                        if (os < oe)
+                            Buffer.BlockCopy(expected, os - i, winBufs[k], os - ws, oe - os);
+                    }
+
+                    IntPtr address = IntPtr.Add(image, (int)chunkRva);
                     if (!ReadImage(process, image, address, remote, count, RegionAccess.Code)) return false;
                     for (int j = 0; j < count; j++)
                     {
                         // The loader writes import addresses, including the CLR bootstrap IAT.
-                        uint current = rva + (uint)(i + j);
+                        uint current = chunkRva + (uint)j;
                         if (current >= imports && current - imports < importSize) continue;
-                        if (remote[j] != expected[i + j]) return false;
+                        if (remote[j] != expected[j]) return false;
                         compared++;
                     }
                 }
-                int window = Math.Min(scratch.Length, expected.Length);
-                int windows = Math.Min(8, (expected.Length + window - 1) / window);
+
                 int previous = samples.Count;
                 for (int k = 0; k < windows; k++)
-                {
-                    int start = (expected.Length - window) * k / Math.Max(1, windows - 1);
-                    Remember(rva, expected, start, window, imports, importSize, section == ".text" && k == 0);
-                }
+                    Remember(rva + (uint)winStarts[k], winBufs[k], 0, window, imports, importSize, section == ".text" && k == 0);
                 if (section == ".text" && samples.Count == previous) return false;
             }
             return hasText && compared > 0 && samples.Count > 0;

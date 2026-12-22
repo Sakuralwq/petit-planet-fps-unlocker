@@ -41,6 +41,7 @@ try {
         (Join-Path $testDir 'R2Tests.cs') `
         (Join-Path $testDir 'V5Tests.cs') `
         (Join-Path $srcDir 'AssemblyInfo.cs') `
+        (Join-Path $srcDir 'Localization.cs') `
         (Join-Path $srcDir 'DiagLogger.cs') `
         (Join-Path $srcDir 'SessionCommands.cs') `
         (Join-Path $srcDir 'WindowsPlatform.cs') `

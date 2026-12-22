@@ -2,6 +2,17 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范，版本号遵循 [语义化版本 (Semantic Versioning)](https://semver.org/lang/zh-CN/)。
 
+## [1.0.4](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/tag/v1.0.4) - 2026-12-22
+
+- 新增主版安装包，保留便携 ZIP 和 Lite 单文件。
+- 两版提供 60、90、120、240、360、480 FPS 预设和精确输入。主版支持编辑预设、多语言、设置自动保存及实验性游戏界面隐藏。
+- 安装器异常恢复流程尚未完成实机验收。
+
+**English**
+
+- Choose a per-user installer, portable ZIP or standalone Lite executable. Both editions support exact FPS input and six presets.
+- Standard adds editable presets, language selection, automatic saving and experimental HUD visibility controls. Installer recovery scenarios have not been fully tested on Windows.
+
 ## [1.0.3] - 2026-12-18
 
 - 采用 WinUI 3 界面，提供分类导航、帧率预设、诊断日志筛选和脱敏导出。Lite 保留 WinForms 单文件形式。

@@ -272,6 +272,14 @@ namespace PetitPlanetFpsUnlocker
         }
         private Confirmation _pendingIdentity;
         internal long SessionGeneration { get { lock (_stateLock) return _nextSessionId; } }
+        private string _lastRecoveryFailure;
+        private long _lastRecoverySessionId;
+        private string _lastPriorityWarning;
+        private long _lastPrioritySessionId;
+        internal string LastRecoveryFailure { get { lock (_stateLock) return _lastRecoveryFailure; } }
+        internal long LastRecoverySessionId { get { lock (_stateLock) return _lastRecoverySessionId; } }
+        internal string LastPriorityWarning { get { lock (_stateLock) return _lastPriorityWarning; } }
+        internal long LastPrioritySessionId { get { lock (_stateLock) return _lastPrioritySessionId; } }
         private MonitoringSession _retrySession;
         private bool _closeWhenTrackedExits;
         private int _disposeOnce;
@@ -300,6 +308,8 @@ namespace PetitPlanetFpsUnlocker
         internal Action BeforePostFinallyEventsForTest { get; set; }
         internal Action BeforeSessionStartForTest { get; set; }
 
+        internal enum StatusSeverity { Info, Warning, Error }
+        internal event Action<string, StatusSeverity> StatusReported;
         public event Action<string, bool> StatusChanged;
         public event Action<EngineState> StateChanged;
         public event Action GameExited;
@@ -1582,10 +1592,15 @@ namespace PetitPlanetFpsUnlocker
 
             isVerifiedVersion = IsVerifiedUnityVersion(unityVersion);
 
-            byte[] data;
             try
             {
-                data = File.ReadAllBytes(normalizedPath);
+                using (var fs = new FileStream(normalizedPath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536))
+                {
+                    uint instruction;
+                    bool peOk = ResolveFpsRvaFromStream(fs, out fpsRva, out imageSize, out instruction, out error);
+                    DiagLogger.LogUnityInspection(unityVersion, isVerifiedVersion, peOk, fpsRva, error);
+                    return peOk;
+                }
             }
             catch (UnauthorizedAccessException)
             {
@@ -1605,11 +1620,6 @@ namespace PetitPlanetFpsUnlocker
                 DiagLogger.LogUnityInspection(unityVersion, isVerifiedVersion, false, 0, error);
                 return false;
             }
-
-            bool peOk = ResolveFpsRvaFromBytes(data, out fpsRva, out imageSize, out error);
-            DiagLogger.LogUnityInspection(unityVersion, isVerifiedVersion, peOk, fpsRva, error);
-
-            return peOk;
         }
 
         /// <summary>
@@ -1625,41 +1635,79 @@ namespace PetitPlanetFpsUnlocker
         internal static bool ResolveFpsRvaFromBytes(byte[] data, out uint fpsRva, out uint imageSize,
             out uint instruction, out string error)
         {
+            if (data == null || data.Length < 0x100)
+            {
+                instruction = 0;
+                fpsRva = 0;
+                imageSize = 0;
+                error = "UnityPlayer.dll 文件异常或长度不足。";
+                return false;
+            }
+            using (var ms = new MemoryStream(data, writable: false))
+                return ResolveFpsRvaFromStream(ms, out fpsRva, out imageSize, out instruction, out error);
+        }
+
+        internal static bool ResolveFpsRvaFromStream(Stream stream, out uint fpsRva, out uint imageSize,
+            out uint instruction, out string error)
+        {
             instruction = 0;
             fpsRva = 0;
             imageSize = 0;
             error = null;
 
-            if (data == null || data.Length < 0x100)
+            if (stream == null || !stream.CanSeek || !stream.CanRead)
+            {
+                error = "UnityPlayer.dll 文件异常或长度不足。";
+                return false;
+            }
+
+            long fileLength = stream.Length;
+            if (fileLength < 0x100)
+            {
+                error = "UnityPlayer.dll 文件异常或长度不足。";
+                return false;
+            }
+
+            byte[] dos = new byte[0x40];
+            stream.Position = 0;
+            if (ReadExact(stream, dos, 0, dos.Length) != dos.Length)
             {
                 error = "UnityPlayer.dll 文件异常或长度不足。";
                 return false;
             }
 
             // DOS header 'MZ' signature and e_lfanew
-            if (data[0] != 'M' || data[1] != 'Z')
+            if (dos[0] != 'M' || dos[1] != 'Z')
             {
                 error = "无效的 PE 文件（缺少 MZ 文件头）。";
                 return false;
             }
 
-            int peOff = BitConverter.ToInt32(data, 0x3C);
-            if (peOff < 0x40 || (long)peOff + 24L > data.Length ||
-                data[peOff] != 'P' || data[peOff + 1] != 'E' || data[peOff + 2] != 0 || data[peOff + 3] != 0)
+            int peOff = BitConverter.ToInt32(dos, 0x3C);
+            if (peOff < 0x40 || (long)peOff + 24L > fileLength)
             {
                 error = "无效的 PE 文件头。";
                 return false;
             }
 
-            ushort machine = BitConverter.ToUInt16(data, peOff + 4);
+            byte[] coff = new byte[24];
+            stream.Position = peOff;
+            if (ReadExact(stream, coff, 0, coff.Length) != coff.Length ||
+                coff[0] != 'P' || coff[1] != 'E' || coff[2] != 0 || coff[3] != 0)
+            {
+                error = "无效的 PE 文件头。";
+                return false;
+            }
+
+            ushort machine = BitConverter.ToUInt16(coff, 4);
             if (machine != 0x8664)
             {
                 error = string.Format("不支持的 PE 架构 (Machine=0x{0:X4})，仅支持 64 位 AMD64。", machine);
                 return false;
             }
 
-            ushort numSections = BitConverter.ToUInt16(data, peOff + 6);
-            ushort optHeaderSize = BitConverter.ToUInt16(data, peOff + 20);
+            ushort numSections = BitConverter.ToUInt16(coff, 6);
+            ushort optHeaderSize = BitConverter.ToUInt16(coff, 20);
             if (numSections == 0 || numSections > MaxPeSections)
             {
                 error = string.Format("PE 区段数量异常 ({0})，已拒绝解析。", numSections);
@@ -1669,13 +1717,21 @@ namespace PetitPlanetFpsUnlocker
             long optHeaderOff = (long)peOff + 24L;
             long secTableOff = optHeaderOff + (long)optHeaderSize;
             long secTableEnd = secTableOff + (long)numSections * 40L;
-            if (optHeaderSize < 0x70 || secTableEnd > data.Length)
+            if (optHeaderSize < 0x70 || secTableEnd > fileLength)
             {
                 error = "PE 可选头或区段表超出文件范围。";
                 return false;
             }
 
-            ushort optMagic = BitConverter.ToUInt16(data, (int)optHeaderOff);
+            byte[] headerRest = new byte[checked((int)(secTableEnd - optHeaderOff))];
+            stream.Position = optHeaderOff;
+            if (ReadExact(stream, headerRest, 0, headerRest.Length) != headerRest.Length)
+            {
+                error = "PE 可选头或区段表超出文件范围。";
+                return false;
+            }
+
+            ushort optMagic = BitConverter.ToUInt16(headerRest, 0);
             if (optMagic != 0x020B)
             {
                 error = string.Format("不支持的 PE 可选头格式 (Magic=0x{0:X4})，仅支持 PE32+ (64位)。", optMagic);
@@ -1683,14 +1739,14 @@ namespace PetitPlanetFpsUnlocker
             }
 
             // OptionalHeader.SizeOfImage (0x38) and SizeOfHeaders (0x3C)
-            uint parsedImageSize = BitConverter.ToUInt32(data, (int)(optHeaderOff + 0x38));
+            uint parsedImageSize = BitConverter.ToUInt32(headerRest, 0x38);
             if (parsedImageSize < 0x1000)
             {
                 error = "PE 映像大小 (SizeOfImage) 无效。";
                 return false;
             }
 
-            uint sizeOfHeaders = BitConverter.ToUInt32(data, (int)(optHeaderOff + 0x3C));
+            uint sizeOfHeaders = BitConverter.ToUInt32(headerRest, 0x3C);
             if (sizeOfHeaders != 0 && (sizeOfHeaders > parsedImageSize || (long)sizeOfHeaders < secTableEnd))
             {
                 error = "PE 头部大小 (SizeOfHeaders) 无效。";
@@ -1704,12 +1760,12 @@ namespace PetitPlanetFpsUnlocker
 
             for (int i = 0; i < numSections; i++)
             {
-                int off = (int)(secTableOff + (long)i * 40L);
-                string name = Encoding.ASCII.GetString(data, off, 8).TrimEnd('\0');
-                uint vsize = BitConverter.ToUInt32(data, off + 8);
-                uint vaddr = BitConverter.ToUInt32(data, off + 12);
-                uint rsize = BitConverter.ToUInt32(data, off + 16);
-                uint raddr = BitConverter.ToUInt32(data, off + 20);
+                int off = optHeaderSize + i * 40;
+                string name = Encoding.ASCII.GetString(headerRest, off, 8).TrimEnd('\0');
+                uint vsize = BitConverter.ToUInt32(headerRest, off + 8);
+                uint vaddr = BitConverter.ToUInt32(headerRest, off + 12);
+                uint rsize = BitConverter.ToUInt32(headerRest, off + 16);
+                uint raddr = BitConverter.ToUInt32(headerRest, off + 20);
 
                 if (name == ".text")
                 {
@@ -1744,7 +1800,7 @@ namespace PetitPlanetFpsUnlocker
                 textVSize < (uint)PrimaryPattern.Length ||
                 (long)textRaw < secTableEnd ||
                 textRawSize < (uint)PrimaryPattern.Length ||
-                (ulong)textRaw + textRawSize > (ulong)data.Length ||
+                (ulong)textRaw + textRawSize > (ulong)fileLength ||
                 (ulong)textVa + textVSize > (ulong)parsedImageSize ||
                 textRawSize > int.MaxValue)
             {
@@ -1764,7 +1820,7 @@ namespace PetitPlanetFpsUnlocker
                 dataVSize < 4 ||
                 (long)dataRaw < secTableEnd ||
                 dataRawSize < 4 ||
-                (ulong)dataRaw + dataRawSize > (ulong)data.Length ||
+                (ulong)dataRaw + dataRawSize > (ulong)fileLength ||
                 (ulong)dataVa + dataVSize > (ulong)parsedImageSize)
             {
                 error = "未能解析 UnityPlayer.dll 的有效 .data 区段，已拒绝写入。";
@@ -1778,8 +1834,10 @@ namespace PetitPlanetFpsUnlocker
                 return false;
             }
 
+            // Stream-scan .text with a 64 KB sliding window to avoid allocating a full-DLL LOH buffer.
             int matchCount;
-            int matchIdx = FindUniquePattern(data, (int)textRaw, scanLength, PrimaryPattern, out matchCount);
+            int disp;
+            long matchIdx = FindUniquePatternInStream(stream, textRaw, scanLength, PrimaryPattern, out matchCount, out disp);
             if (matchCount > 1)
             {
                 error = "匹配到多处帧率特征码（签名不唯一），为避免误写内存已拒绝定位。";
@@ -1793,15 +1851,14 @@ namespace PetitPlanetFpsUnlocker
             }
 
             // Ensure displacement read is strictly inside .text scan bounds
-            if ((long)matchIdx + 6L > (long)textRaw + (long)scanLength)
+            if (matchIdx + 6L > (long)textRaw + (long)scanLength)
             {
                 error = "特征码指令偏移越界，已拒绝定位。";
                 return false;
             }
 
             // Compute RIP-relative target address from `mov eax, [rip + disp32]` (6-byte instruction)
-            ulong matchRvaU = (ulong)textVa + (ulong)((long)matchIdx - (long)textRaw);
-            int disp = BitConverter.ToInt32(data, matchIdx + 2);
+            ulong matchRvaU = (ulong)textVa + (ulong)(matchIdx - (long)textRaw);
             long candidateRvaSigned = (long)matchRvaU + 6L + (long)disp;
             if (candidateRvaSigned <= 0 || candidateRvaSigned > (long)parsedImageSize - 4L)
             {
@@ -1827,14 +1884,21 @@ namespace PetitPlanetFpsUnlocker
             }
 
             ulong fileOffset = (ulong)dataRaw + offsetInData;
-            if (fileOffset + 4UL > (ulong)data.Length || fileOffset > (ulong)(int.MaxValue - 4))
+            if (fileOffset + 4UL > (ulong)fileLength || fileOffset > (ulong)(int.MaxValue - 4))
             {
                 error = string.Format("解析出的地址 0x{0:X} 对应的文件偏移越界，已拒绝写入。", candidateRva);
                 return false;
             }
 
             // Mandatory check 3: initial value in .data must strictly equal Unity's default (-1)
-            int initVal = BitConverter.ToInt32(data, (int)fileOffset);
+            byte[] initBytes = new byte[4];
+            stream.Position = (long)fileOffset;
+            if (ReadExact(stream, initBytes, 0, 4) != 4)
+            {
+                error = string.Format("解析出的地址 0x{0:X} 对应的文件偏移越界，已拒绝写入。", candidateRva);
+                return false;
+            }
+            int initVal = BitConverter.ToInt32(initBytes, 0);
             if (initVal != ExpectedInitialTargetFrameRate)
             {
                 error = string.Format("定位到地址 0x{0:X}，但初始值为 {1}（预期 -1），已中止写入以确保安全。", candidateRva, initVal);
@@ -1845,6 +1909,78 @@ namespace PetitPlanetFpsUnlocker
             fpsRva = candidateRva;
             imageSize = parsedImageSize;
             return true;
+        }
+
+        private static long FindUniquePatternInStream(Stream stream, long startOffset, int length, int[] pattern, out int matchCount, out int displacement)
+        {
+            matchCount = 0;
+            displacement = 0;
+            if (stream == null || pattern == null || pattern.Length < 6 || startOffset < 0 || length < pattern.Length)
+                return -1;
+
+            int patLen = pattern.Length;
+            int overlap = patLen - 1;
+            int bufSize = Math.Min(65536, Math.Max(4096, length));
+            byte[] buffer = new byte[bufSize];
+            int firstExpected = pattern[0];
+            long firstMatch = -1;
+            long remaining = length;
+            long windowBase = startOffset;
+            int carry = 0;
+            stream.Position = startOffset;
+
+            while (remaining > 0)
+            {
+                int toRead = (int)Math.Min(bufSize - carry, remaining);
+                int read = ReadExact(stream, buffer, carry, toRead);
+                if (read <= 0) break;
+                remaining -= read;
+                int valid = carry + read;
+                int limit = valid - patLen;
+                for (int i = 0; i <= limit; i++)
+                {
+                    if (firstExpected != -1)
+                    {
+                        i = Array.IndexOf(buffer, (byte)firstExpected, i, limit - i + 1);
+                        if (i < 0) break;
+                    }
+                    bool matched = true;
+                    for (int j = 1; j < patLen; j++)
+                    {
+                        int expected = pattern[j];
+                        if (expected != -1 && buffer[i + j] != (byte)expected)
+                        {
+                            matched = false;
+                            break;
+                        }
+                    }
+                    if (matched)
+                    {
+                        matchCount++;
+                        if (matchCount == 1)
+                        {
+                            firstMatch = windowBase + i;
+                            displacement = BitConverter.ToInt32(buffer, i + 2);
+                        }
+                        else
+                        {
+                            return -1;
+                        }
+                    }
+                }
+                if (remaining == 0) break;
+                if (valid >= overlap)
+                {
+                    Buffer.BlockCopy(buffer, valid - overlap, buffer, 0, overlap);
+                    windowBase += valid - overlap;
+                    carry = overlap;
+                }
+                else
+                {
+                    carry = valid;
+                }
+            }
+            return matchCount == 1 ? firstMatch : -1;
         }
 
         /// <summary>
@@ -2252,6 +2388,7 @@ namespace PetitPlanetFpsUnlocker
         {
             Action<EngineState> stateHandler = null;
             Action<string, bool> statusHandler = null;
+            Action<string, StatusSeverity> structuredStatusHandler = null;
             Action exitedHandler = null;
 
             lock (_stateLock)
@@ -2261,13 +2398,19 @@ namespace PetitPlanetFpsUnlocker
 
                 stateHandler = StateChanged;
                 if (!string.IsNullOrEmpty(statusMessage))
+                {
                     statusHandler = StatusChanged;
+                    structuredStatusHandler = StatusReported;
+                }
                 if (fireGameExited)
                     exitedHandler = GameExited;
             }
 
             if (stateHandler != null)
                 stateHandler(expectedState);
+
+            if (structuredStatusHandler != null)
+                structuredStatusHandler(statusMessage, StatusSeverity.Info);
 
             if (statusHandler != null)
                 statusHandler(statusMessage, false);
@@ -2316,10 +2459,15 @@ namespace PetitPlanetFpsUnlocker
             return ok;
         }
 
+        // Per-attempt evidence only. It neither owns the handle nor implies
+        // that the child is still alive when the UI resumes.
+        internal sealed class LaunchOutcome { internal bool Created; }
+
         // The UI holds the identity that belongs to its own dialog. Every attempt
         // releases its streams before control returns to the user.
         internal bool StartLaunchAttempt(string gameExePath, string launchArgs, string approvedIdentity,
-            out string promptIdentity, out string error, AppConfig request = null, Func<bool> cancelled = null)
+            out string promptIdentity, out string error, AppConfig request = null, Func<bool> cancelled = null,
+            LaunchOutcome outcome = null)
         {
             LaunchFiles files = null;
             promptIdentity = null;
@@ -2328,7 +2476,7 @@ namespace PetitPlanetFpsUnlocker
                 bool requiresConfirmation;
                 var settings = request ?? Options;
                 bool ok = StartGameAndUnlockCore(gameExePath, launchArgs, approvedIdentity,
-                    settings == null ? null : settings.Snapshot(), cancelled,
+                    settings == null ? null : settings.Snapshot(), cancelled, outcome,
                     ref files, out requiresConfirmation, out error);
                 if (requiresConfirmation && files != null) promptIdentity = files.Identity;
                 return ok;
@@ -2342,7 +2490,7 @@ namespace PetitPlanetFpsUnlocker
         }
 
         private bool StartGameAndUnlockCore(string gameExePath, string launchArgs, string approvedIdentity,
-            AppConfig request, Func<bool> cancelled,
+            AppConfig request, Func<bool> cancelled, LaunchOutcome outcome,
             ref LaunchFiles files, out bool requiresConfirmation, out string error)
         {
             requiresConfirmation = false;
@@ -2478,6 +2626,7 @@ namespace PetitPlanetFpsUnlocker
                     DiagLogger.LogProcessLifecycle("LaunchFailed", 0, error, createError);
                     return false;
                 }
+                if (outcome != null) outcome.Created = true;
                 session = new MonitoringSession
                 {
                     Options = request, Cancelled = cancelled,
@@ -2584,6 +2733,10 @@ namespace PetitPlanetFpsUnlocker
                     _lastTrackedStartTimeUtc = null;
                     CloseAfterExit = false;
                     _displayStatus = null;
+                    _lastRecoveryFailure = null;
+                    _lastRecoverySessionId = 0;
+                    _lastPriorityWarning = null;
+                    _lastPrioritySessionId = 0;
                     _currentSession = session;
                     _activeSessionId = session.Id;
                     _activeFpsRva = session.FpsRva;
@@ -3022,7 +3175,19 @@ namespace PetitPlanetFpsUnlocker
                             {
                                 display = new DisplayManager();
                                 string status = display.Apply(session.Options, session.ProcessId, start, session.ProcessHandle, hwnd, session.Attached);
-                                ReportDisplay(session.Id, status, false);
+                                if (display.LastApplyPriorityFailed)
+                                {
+                                    lock (_stateLock)
+                                    {
+                                        _lastPriorityWarning = status;
+                                        _lastPrioritySessionId = session.Id;
+                                    }
+                                    ReportDisplay(session.Id, status, false, StatusSeverity.Warning);
+                                }
+                                else
+                                {
+                                    ReportDisplay(session.Id, status, false, StatusSeverity.Info);
+                                }
                             }
                             else if (windowAttempts == 60) ReportDisplay(session.Id, "未找到可管理的游戏窗口。", true);
                         }
@@ -3309,8 +3474,13 @@ namespace PetitPlanetFpsUnlocker
                     if (recovery != null)
                     {
                         restored = false;
+                        lock (_stateLock)
+                        {
+                            _lastRecoveryFailure = recovery;
+                            _lastRecoverySessionId = session.Id;
+                        }
                         DiagLogger.LogWarning("Display", recovery);
-                        try { ReportDisplay(session.Id, recovery, true); }
+                        try { ReportDisplay(session.Id, recovery, true, StatusSeverity.Warning); }
                         catch (Exception ex) { DiagLogger.LogException("Display", "Recovery notification", ex); }
                     }
                 }
@@ -3546,23 +3716,39 @@ namespace PetitPlanetFpsUnlocker
 
         private void ReportDisplay(long sessionId, string message, bool isError)
         {
+            ReportDisplay(sessionId, message, isError, isError ? StatusSeverity.Error : StatusSeverity.Info);
+        }
+
+        private void ReportDisplay(long sessionId, string message, bool isError, StatusSeverity severity)
+        {
             lock (_stateLock)
             {
                 if (_isDisposed || sessionId == 0 || sessionId != _activeSessionId) return;
                 _displayStatus = message;
             }
-            RaiseStatusIfSessionActive(sessionId, message, isError);
+            RaiseStatusIfSessionActive(sessionId, message, isError, severity);
         }
 
         internal void RaiseStatusIfSessionActive(long sessionId, string message, bool isError)
         {
+            RaiseStatusIfSessionActive(sessionId, message, isError, isError ? StatusSeverity.Error : StatusSeverity.Info);
+        }
+
+        internal void RaiseStatusIfSessionActive(long sessionId, string message, bool isError, StatusSeverity severity)
+        {
             Action<string, bool> handler = null;
+            Action<string, StatusSeverity> structured = null;
             lock (_stateLock)
             {
                 if (!_isDisposed && sessionId != 0 && sessionId == _activeSessionId)
+                {
                     handler = StatusChanged;
+                    structured = StatusReported;
+                }
             }
 
+            if (structured != null)
+                structured(message, severity);
             if (handler != null)
                 handler(message, isError);
         }
@@ -3570,12 +3756,18 @@ namespace PetitPlanetFpsUnlocker
         private void RaiseStatus(string message, bool isError)
         {
             Action<string, bool> handler = null;
+            Action<string, StatusSeverity> structured = null;
             lock (_stateLock)
             {
                 if (!_isDisposed)
+                {
                     handler = StatusChanged;
+                    structured = StatusReported;
+                }
             }
 
+            if (structured != null)
+                structured(message, isError ? StatusSeverity.Error : StatusSeverity.Info);
             if (handler != null)
                 handler(message, isError);
         }
@@ -3660,6 +3852,13 @@ namespace PetitPlanetFpsUnlocker
 
         public bool StopMonitoring()
         {
+            string ignored;
+            return StopMonitoring(out ignored);
+        }
+
+        public bool StopMonitoring(out string recoveryFailure)
+        {
+            recoveryFailure = null;
             MonitoringSession sessionToStop;
             Thread threadToJoin = null;
             long sessionId = 0;
@@ -3691,11 +3890,25 @@ namespace PetitPlanetFpsUnlocker
             }
 
             if (threadToJoin == null || threadToJoin == Thread.CurrentThread)
+            {
+                lock (_stateLock)
+                {
+                    if (_lastRecoveryFailure != null && _lastRecoverySessionId == (sessionId != 0 ? sessionId : _nextSessionId))
+                        recoveryFailure = _lastRecoveryFailure;
+                }
                 return true;
+            }
 
             bool joined = threadToJoin.Join(JoinTimeoutMs);
             if (joined)
+            {
+                lock (_stateLock)
+                {
+                    if (_lastRecoveryFailure != null && _lastRecoverySessionId == (sessionId != 0 ? sessionId : _nextSessionId))
+                        recoveryFailure = _lastRecoveryFailure;
+                }
                 return true;
+            }
 
             // Join timed out: NEVER dispose StopEvent/FpsChangedEvent/ProcessHandle here!
             // Invalidate session ID, detach _currentSession into _danglingWorker, and update state.
@@ -3750,6 +3963,7 @@ namespace PetitPlanetFpsUnlocker
                 _trackedProcessHandle = IntPtr.Zero;
                 _state = EngineState.Disposed;
                 StatusChanged = null;
+                StatusReported = null;
                 StateChanged = null;
                 GameExited = null;
             }

@@ -1,5 +1,9 @@
-﻿param([string]$OutputPath)
+param(
+    [string]$OutputPath,
+    [switch]$RequireHudAgent
+)
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/version.ps1"
 $root = Split-Path -Parent $PSScriptRoot
 if (!$OutputPath) { $OutputPath = Join-Path $root 'dist\Standard' }
 $project = Join-Path $root 'src\WinUI\Standard.csproj'
@@ -12,9 +16,20 @@ foreach ($extension in 'exe','dll','deps.json','runtimeconfig.json','pri') {
     if (!$item.Length) { throw "Empty output $extension" }
 }
 
+$hudOut = Join-Path $OutputPath 'PetitPlanetHudAgent.dll'
+if ($RequireHudAgent) {
+    & "$PSScriptRoot/build-hud-agent.ps1" -OutputPath $hudOut
+} else {
+    try {
+        & "$PSScriptRoot/build-hud-agent.ps1" -OutputPath $hudOut
+    } catch {
+        Write-Warning "HUD agent DLL skipped: $($_.Exception.Message)"
+    }
+}
+
 $binary = Get-Item -LiteralPath (Join-Path $OutputPath "PetitPlanetFpsUnlocker.dll")
-if (!$binary.Length -or $binary.VersionInfo.ProductVersion -cne '1.0.3' -or
-    $binary.VersionInfo.FileVersion -cne '1.0.3.0' -or
-    [Reflection.AssemblyName]::GetAssemblyName($binary.FullName).Version.ToString() -cne '1.0.3.0') {
+if (!$binary.Length -or $binary.VersionInfo.ProductVersion -cne $displayVersion -or
+    $binary.VersionInfo.FileVersion -cne $fileVersion -or
+    [Reflection.AssemblyName]::GetAssemblyName($binary.FullName).Version.ToString() -cne $fileVersion) {
     throw 'Unexpected assembly metadata'
 }

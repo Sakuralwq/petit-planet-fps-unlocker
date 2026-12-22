@@ -12,7 +12,7 @@ namespace PetitPlanetFpsUnlocker
     /// <summary>
     /// Main desktop window and system tray host for configuring and launching Petit Planet.
     /// </summary>
-    public sealed class MainForm : Form
+    public sealed partial class MainForm : Form
     {
         private static readonly int[] PresetFpsValues = SessionCommands.Presets;
 
@@ -32,8 +32,8 @@ namespace PetitPlanetFpsUnlocker
         private TextBox _txtGamePath;
         private Button _btnBrowse;
         private GroupBox _grpFps;
-        private TrackBar _trackFps;
-        private NumericUpDown _numFps;
+        private TextBox _numFps;
+        private Label _fpsError;
         private TextBox _txtLaunchArgs;
         private CheckBox _chkMinimizeOnLaunch;
         private CheckBox _chkMinimizeOnClose;
@@ -57,23 +57,28 @@ namespace PetitPlanetFpsUnlocker
         private readonly SessionCommands _commands;
         internal FpsUnlockerEngine Engine { get { return _engine; } }
         private bool ClosedUi { get { return IsDisposed || Disposing || !IsHandleCreated; } }
-        private bool _forceExit, _finished, _closing, _inputError, _saveError;
+        private bool _forceExit, _restoreDiscoveryOnCancel, _finished, _closing, _inputError, _saveError;
         private bool _updatingFpsControls;
         private bool _loadingUi;
         private bool _configDirty;
         private int _engineInfoRequestSeq;
+        private string _lastStatusRaw;
+        private Func<string> _lastStatusProvider;
+        private bool _lastStatusError, _lastStatusWarn;
 
         public MainForm() : this(null) { }
 
         internal MainForm(AppConfig config)
         {
             string configWarning = null;
-            _config = config ?? AppConfig.LoadInteractive(message => MessageBox.Show(message,
-                "配置冲突", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2)
+            _config = config ?? AppConfig.LoadInteractive(message => MessageBox.Show(Localization.T(message),
+                Localization.T("配置冲突"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2)
                 == DialogResult.Yes, out configWarning);
+            Localization.Use(_config);
             _engine = new FpsUnlockerEngine { Options = _config };
             _engine.TargetFps = _config.TargetFps;
             _engine.StatusChanged += OnEngineStatusChanged;
+            _engine.StatusReported += OnEngineStatusReported;
             _engine.StateChanged += OnEngineStateChanged;
             _engine.GameExited += OnEngineGameExited;
 
@@ -84,18 +89,18 @@ namespace PetitPlanetFpsUnlocker
                 CanSubmit = () => !_inputError && !_saveError, Changed = () => ApplyEngineState(_engine.State),
                 Commit = CommitPendingFpsInput, Save = () => { _configDirty = true; FlushPendingConfigSave(); },
                 Hide = () => HideToTray(true), Restore = RestoreFromTray,
-                Confirm = (title, text) => MessageBox.Show(this,text,title,MessageBoxButtons.YesNo,
+                Confirm = (title, text) => MessageBox.Show(this,Localization.T(text),Localization.T(title),MessageBoxButtons.YesNo,
                     MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2) == DialogResult.Yes,
-                Notify = (title,text) => MessageBox.Show(this,text,title,MessageBoxButtons.OK,MessageBoxIcon.Information)
+                Notify = (title,text) => MessageBox.Show(this,Localization.T(text),Localization.T(title),MessageBoxButtons.OK,MessageBoxIcon.Information)
             };
             InitializeComponent();
             LiteAutomation.Identify(_numFps, 3002, "目标帧率，1 至 1000");
-            LiteAutomation.Identify(_trackFps, 3003, "目标帧率滑块");
             LiteAutomation.Identify(_chkMinimizeOnClose, 3004, "点关闭按钮时隐藏到托盘");
             LiteAutomation.Identify(_btnLaunch, 3005, "启动并解锁");
             LiteAutomation.Identify(_attachButton, 3006, "接管或停止管理");
             InitializeTray();
             LoadConfigToUi();
+            InitLanguage();
 
             if (!string.IsNullOrEmpty(configWarning))
             {
@@ -122,7 +127,7 @@ namespace PetitPlanetFpsUnlocker
                 return;
             }
             string recovery = new DisplayManager().Recover();
-            if (recovery != null) MessageBox.Show(this, DiagLogger.RedactSensitivePaths(recovery), "显示配置恢复");
+            if (recovery != null) MessageBox.Show(this, Localization.T(DiagLogger.RedactSensitivePaths(recovery)), Localization.T("显示配置恢复"));
             await ScanAsync(true);
             if (ClosedUi) return;
             _discoveryTimer.Enabled = !AppLifetime.Offline && _config.AutoAttach;
@@ -180,13 +185,13 @@ namespace PetitPlanetFpsUnlocker
 
         private void InitializeComponent()
         {
-            Text = "星布谷地 帧率解锁工具 Lite · " + DiagLogger.ToolVersion;
+            Text = ProductInfo.Title;
             Font = CreateOwnedFont("Microsoft YaHei UI", 9.5f, FontStyle.Regular);
             AutoScaleMode = AutoScaleMode.Font;
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(520, 495);
+            ClientSize = new Size(520, 451);
             BackColor = Color.FromArgb(248, 249, 252);
 
             int pad = 18;
@@ -229,91 +234,56 @@ namespace PetitPlanetFpsUnlocker
             {
                 Text = "目标帧率设置（游戏运行中也可实时调整）",
                 Location = new Point(pad, y),
-                Size = new Size(contentW, 150),
+                Size = new Size(contentW, 106),
                 ForeColor = Color.FromArgb(45, 50, 60)
             };
             Controls.Add(_grpFps);
 
-            _trackFps = new TrackBar
-            {
-                Minimum = AppConfig.MinFps,
-                Maximum = AppConfig.MaxFps,
-                TickFrequency = 30,
-                SmallChange = 1,
-                LargeChange = 30,
-                Location = new Point(12, 26),
-                Size = new Size(contentW - 110, 40)
-            };
-            _trackFps.ValueChanged += (s, e) =>
-            {
-                if (!_updatingFpsControls && !_loadingUi)
-                    SetTargetFps(_trackFps.Value, save: true);
-            };
-            _trackFps.MouseUp += (s, e) =>
-            {
-                CommitPendingFpsInput();
-                FlushPendingConfigSave();
-            };
-            _trackFps.MouseCaptureChanged += (s, e) =>
-            {
-                CommitPendingFpsInput();
-                FlushPendingConfigSave();
-            };
-            _trackFps.KeyUp += (s, e) =>
-            {
-                CommitPendingFpsInput();
-                FlushPendingConfigSave();
-            };
-            _trackFps.Leave += (s, e) =>
-            {
-                CommitPendingFpsInput();
-                FlushPendingConfigSave();
-            };
-            _trackFps.Name = "TargetSlider";
-            _grpFps.Controls.Add(_trackFps);
-
-            _numFps = new ExactNumber
-            {
-                KeepInvalidUntilLeave = true, Name = "ExactFps", AccessibleName = "目标帧率，1 至 1000",
-                Minimum = AppConfig.MinFps,
-                Maximum = AppConfig.MaxFps,
-                Increment = 1,
-                Location = new Point(contentW - 92, 28),
-                Size = new Size(76, 26),
-                TextAlign = HorizontalAlignment.Center
-            };
-            _numFps.ValueChanged += (s, e) =>
-            {
-                if (!_updatingFpsControls && !_loadingUi)
-                    SetTargetFps((int)_numFps.Value, save: true);
+            _grpFps.Controls.Add(new Label {
+                Text = "精确输入", Location = new Point(14, 29), AutoSize = true
+            });
+            _numFps = new TextBox {
+                Name = "ExactFps", Location = new Point(94, 26),
+                Size = new Size(74, 26), TextAlign = HorizontalAlignment.Left
             };
             _numFps.KeyDown += (s, e) =>
             {
-                if (e.KeyCode == Keys.Escape)
-                {
-                    _inputError = false;
-                    _numFps.Text = _config.TargetFps.ToString();
-                    UpdateStatus("已取消输入。", false, false);
-                }
+                if (e.KeyCode == Keys.Escape) SetTargetFps(_config.TargetFps, false);
                 else if (e.KeyCode == Keys.Enter) { CommitPendingFpsInput(); FlushPendingConfigSave(); }
+                else if (e.KeyCode == Keys.Up || e.KeyCode == Keys.Down) StepFps(e.KeyCode == Keys.Up ? 1 : -1);
                 else return;
                 e.SuppressKeyPress = true;
             };
             _numFps.TextChanged += delegate
             {
-                if (!_updatingFpsControls && !_loadingUi && _numFps.Focused)
-                {
-                    int value;
-                    _inputError = !UiContract.Integer(_numFps.Text, 1, 1000, out value);
-                    if (_inputError) UpdateStatus("请输入 1–1000 的整数，按 Esc 取消。", true, false);
-                }
+                if (_updatingFpsControls || _loadingUi) return;
+                int value;
+                _inputError = !UiContract.Integer(_numFps.Text, 1, 1000, out value);
+                _fpsError.Visible = _inputError;
             };
-            _numFps.Leave += (s, e) =>
-            {
-                CommitPendingFpsInput();
-                FlushPendingConfigSave();
-            };
+            // WinForms delays validation when focus enters a command with
+            // CausesValidation=false. That command consumes the draft exactly once.
+            _numFps.Validating += delegate { CommitPendingFpsInput(); FlushPendingConfigSave(); };
             _grpFps.Controls.Add(_numFps);
+            foreach (int delta in new[] { 1, -1 })
+            {
+                bool up = delta > 0;
+                var step = new Button {
+                    Name = up ? "FpsUp" : "FpsDown", Text = up ? "↑" : "↓",
+                    Location = new Point(up ? 169 : 202, 25), Size = new Size(32, 28),
+                    CausesValidation = false, FlatStyle = FlatStyle.System
+                };
+                LiteAutomation.Identify(step, up ? 3007 : 3008, up ? "增加 1 FPS" : "减少 1 FPS");
+                step.Click += delegate { StepFps(delta); };
+                _grpFps.Controls.Add(step);
+            }
+            _fpsError = new Label {
+                Name = "FpsError", Text = "请输入 1–1000 的整数，按 Esc 取消。",
+                Location = new Point(240, 19), Size = new Size(232, 42),
+                TextAlign = ContentAlignment.MiddleLeft, Visible = false,
+                Font = CreateOwnedFont("Microsoft YaHei UI", 8.5f, FontStyle.Regular), ForeColor = ColorError
+            };
+            _grpFps.Controls.Add(_fpsError);
 
             int btnW = 68;
             int btnGap = 10;
@@ -324,7 +294,8 @@ namespace PetitPlanetFpsUnlocker
                 var btn = new Button
                 {
                     Text = presetVal.ToString(),
-                    Location = new Point(14 + (index % 6) * (btnW + btnGap), 72 + (index / 6) * 34),
+                    Location = new Point(13 + index * (btnW + btnGap), 64),
+                    CausesValidation = false,
                     Size = new Size(btnW, 28),
                     FlatStyle = FlatStyle.Flat,
                     BackColor = Color.White,
@@ -344,7 +315,7 @@ namespace PetitPlanetFpsUnlocker
                 _presetButtons[presetVal] = btn;
                 index++;
             }
-            y += 160;
+            y += 116;
 
             _scanButton = new Button { Text = "重新识别路径", Location = new Point(pad, y), Size = new Size(105, 29) };
             _scanButton.Click += delegate { ScanInstallation(); };
@@ -378,7 +349,11 @@ namespace PetitPlanetFpsUnlocker
                     {
                         _configDirty = _saveError = false;
                         _commands.Reset(false);
-                        UpdateStatus("设置将在下次启动或接管时应用。", false, false);
+                        if (_config.LastSaveOutcome == AppConfig.SaveOutcome.CommittedCleanupFailed &&
+                            !string.IsNullOrEmpty(_config.LastCleanupWarning))
+                            UpdateStatus(_config.LastCleanupWarning, isError: false, isWarning: true);
+                        else
+                            UpdateStatus("设置将在下次启动或接管时应用。", false, false);
                     }
                 }
             };
@@ -551,7 +526,7 @@ namespace PetitPlanetFpsUnlocker
 
             _trayIcon = new NotifyIcon
             {
-                Text = "星布谷地 帧率解锁工具",
+                Text = ProductInfo.Title,
                 Icon = SystemIcons.Application,
                 ContextMenuStrip = _trayMenu,
                 Visible = true
@@ -586,6 +561,12 @@ namespace PetitPlanetFpsUnlocker
             if (_config.Save(out saveErr))
             {
                 _configDirty = _saveError = false;
+                if (_config.LastSaveOutcome == AppConfig.SaveOutcome.CommittedCleanupFailed &&
+                    !string.IsNullOrEmpty(_config.LastCleanupWarning))
+                {
+                    DiagLogger.LogConfigEvent("Cleanup", false, _config.LastCleanupWarning);
+                    UpdateStatus(_config.LastCleanupWarning, isError: false, isWarning: true);
+                }
                 return true;
             }
 
@@ -632,23 +613,23 @@ namespace PetitPlanetFpsUnlocker
 
         private void SetTargetFps(int fps, bool save = true)
         {
-            if (_inputError) UpdateStatus("已接受新的目标帧率。", false, false);
             _inputError = false;
             int clamped = AppConfig.ClampFps(fps);
             _updatingFpsControls = true;
             try
             {
-                _trackFps.Value = clamped;
-                _numFps.Value = clamped;
+                _numFps.Text = clamped.ToString();
+                _fpsError.Visible = false;
             }
             finally
             {
                 _updatingFpsControls = false;
             }
 
-            _grpFps.Text = string.Format("目标帧率设置（当前：{0} FPS，游戏运行中可实时调整）", clamped);
+            _grpFps.Text = string.Format(Localization.T("目标帧率设置（当前：{0} FPS，游戏运行中可实时调整）"), clamped);
             HighlightActivePresetButton(clamped);
 
+            if (_config.TargetFps == clamped && _engine.TargetFps == clamped) return;
             bool changed = _commands.SetTarget(clamped);
             UiContract.Trace("target", _config.TargetFps, _numFps.Text);
             if (save)
@@ -666,9 +647,12 @@ namespace PetitPlanetFpsUnlocker
             {
                 int limit = _engine.SessionBackground;
                 int confirmed = _engine.EffectiveFps;
-                UpdateStatus("目标 " + clamped + " FPS" + (limit == 0 ? "" :
-                    "，不可见时上限 " + Math.Min(clamped,limit) + " FPS") +
-                    (confirmed > 0 ? "，上次核验 " + confirmed + " FPS。" : "，等待核验。"), false, false);
+                int currentTarget = clamped;
+                UpdateStatusDynamic(() =>
+                    string.Format(Localization.T("目标 {0} FPS"), currentTarget) +
+                    (limit == 0 ? "" : string.Format(Localization.T("，不可见时上限 {0} FPS"), Math.Min(currentTarget, limit))) +
+                    (confirmed > 0 ? string.Format(Localization.T("，上次核验 {0} FPS。"), confirmed) : Localization.T("，等待核验。")),
+                    false, false);
             }
         }
 
@@ -735,8 +719,8 @@ namespace PetitPlanetFpsUnlocker
         {
             using (var dlg = new OpenFileDialog())
             {
-                dlg.Title = "选择《星布谷地》主程序 PetitPlanet.exe";
-                dlg.Filter = "游戏主程序 (PetitPlanet.exe)|PetitPlanet.exe|可执行文件 (*.exe)|*.exe";
+                dlg.Title = Localization.T("选择《星布谷地》主程序 PetitPlanet.exe");
+                dlg.Filter = Localization.T("游戏主程序 (PetitPlanet.exe)|PetitPlanet.exe|可执行文件 (*.exe)|*.exe");
 
                 string currentPath, pathError;
                 if (FpsUnlockerEngine.ValidateGameExecutablePath(_txtGamePath.Text, out currentPath, out pathError))
@@ -756,19 +740,29 @@ namespace PetitPlanetFpsUnlocker
             PromptSelectGameExe();
         }
 
+        internal void StepFps(int delta)
+        {
+            int target;
+            if (!SessionCommands.TryStep(_numFps.Text, delta, out target))
+            {
+                _inputError = _fpsError.Visible = true;
+                _numFps.Focus();
+                return;
+            }
+            SetTargetFps(target, true);
+            FlushPendingConfigSave();
+        }
+
         internal void CommitPendingFpsInput()
         {
             int target;
             if (!UiContract.Integer(_numFps.Text, 1, 1000, out target))
             {
-                _numFps.Text = _config.TargetFps.ToString();
-                _inputError = false;
-                UpdateStatus("无效输入，未保存，已恢复原值。", false, true);
+                _inputError = _fpsError.Visible = true;
                 return;
             }
-            if (_inputError || target != _config.TargetFps || (int)_numFps.Value != target || _trackFps.Value != target)
-                SetTargetFps(target, save: true);
-            if (_numFps.Text != target.ToString()) _numFps.Text = target.ToString();
+            if (_inputError || target != _config.TargetFps || _numFps.Text != target.ToString())
+                SetTargetFps(target, true);
         }
 
         private void SetLaunchControlsState(bool canLaunch, string buttonText)
@@ -812,7 +806,7 @@ namespace PetitPlanetFpsUnlocker
                         _pollExitTimer.Stop();
                     SetLaunchControlsState(
                         canLaunch: false,
-                        buttonText: (_engine.IsAttached ? "已接管" : "已启动") + " · PID " + _engine.ActivePid + " · " + (state == EngineState.Monitoring ? "监控中" : "核验中"));
+                        buttonText: Localization.T(_engine.IsAttached ? "已接管" : "已启动") + " · PID " + _engine.ActivePid + " · " + Localization.T(state == EngineState.Monitoring ? "监控中" : "核验中"));
                     break;
 
                 case EngineState.MonitoringError:
@@ -882,8 +876,46 @@ namespace PetitPlanetFpsUnlocker
         private void RefreshDisplayStatus()
         {
             string text = _engine.DisplayStatus;
-            _lblDisplay.Text = text == null ? UsageTip : "显示与优先级：" + DiagLogger.RedactSensitivePaths(text);
+            _lblDisplay.Text = text == null ? Localization.T(UsageTip) : Localization.T("显示与优先级：") + Localization.T(DiagLogger.RedactSensitivePaths(text));
             _toolTip.SetToolTip(_lblDisplay, _lblDisplay.Text);
+        }
+
+        private string _activeRecoveryWarning;
+        private long _activeRecoveryGeneration;
+        private string _activePriorityWarning;
+        private long _activePriorityGeneration;
+
+        private void OnEngineStatusReported(string message, FpsUnlockerEngine.StatusSeverity severity)
+        {
+            long generation = _engine.SessionGeneration;
+            InvokeOnUiThread(delegate
+            {
+                if (generation != _engine.SessionGeneration) return;
+                if (severity == FpsUnlockerEngine.StatusSeverity.Warning)
+                {
+                    if (_engine.LastRecoveryFailure != null && _engine.LastRecoverySessionId == generation && message == _engine.LastRecoveryFailure)
+                    {
+                        _activeRecoveryWarning = message;
+                        _activeRecoveryGeneration = generation;
+                        RefreshDisplayStatus();
+                        string combined = _engine.State == EngineState.UserStopped
+                            ? "已停止管理，游戏将继续运行。\n" + message
+                            : message;
+                        UpdateStatus(combined, isError: false, isWarning: true);
+                        return;
+                    }
+                    if (_engine.LastPriorityWarning != null && _engine.LastPrioritySessionId == generation && message == _engine.LastPriorityWarning)
+                    {
+                        _activePriorityWarning = message;
+                        _activePriorityGeneration = generation;
+                        RefreshDisplayStatus();
+                        UpdateStatus(message, isError: false, isWarning: true);
+                        return;
+                    }
+                    RefreshDisplayStatus();
+                    UpdateStatus(message, isError: false, isWarning: true);
+                }
+            });
         }
 
         private void OnEngineStatusChanged(string message, bool isError)
@@ -892,6 +924,10 @@ namespace PetitPlanetFpsUnlocker
             InvokeOnUiThread(delegate
             {
                 if (generation != _engine.SessionGeneration) return;
+                bool isRecovery = isError && message != null && message.StartsWith("恢复未完成，已保留记录。", StringComparison.Ordinal);
+                if (isRecovery) return; // Handled via StatusReported Warning
+                if (!isError && _engine.LastPriorityWarning != null && _engine.LastPrioritySessionId == generation && message == _engine.LastPriorityWarning)
+                    return; // Handled via StatusReported Warning
                 if ((!isError && _engine.State == EngineState.MonitoringError) ||
                     _engine.State == EngineState.UserStopped) return;
                 RefreshDisplayStatus();
@@ -903,6 +939,10 @@ namespace PetitPlanetFpsUnlocker
         {
             InvokeOnUiThread(delegate
             {
+                if (_activeRecoveryGeneration != _engine.SessionGeneration)
+                    _activeRecoveryWarning = null;
+                if (_activePriorityGeneration != _engine.SessionGeneration)
+                    _activePriorityWarning = null;
                 // Apply latest engine state to prevent stale queued UI callbacks from overwriting a newer session
                 ApplyEngineState(_engine.State);
             });
@@ -916,6 +956,7 @@ namespace PetitPlanetFpsUnlocker
                 ApplyEngineState(EngineState.GameExited);
                 if (_engine.CloseAfterExit)
                 {
+                    _restoreDiscoveryOnCancel = _discoveryTimer.Enabled;
                     _discoveryTimer.Stop();
                     _forceExit = true;
                     Close();
@@ -925,8 +966,63 @@ namespace PetitPlanetFpsUnlocker
 
         private void UpdateStatus(string message, bool isError, bool isWarning)
         {
-            message = DiagLogger.RedactSensitivePaths(message);
-            string statusText = "状态：" + message;
+            if (_activeRecoveryGeneration != _engine.SessionGeneration)
+                _activeRecoveryWarning = null;
+            if (_activePriorityGeneration != _engine.SessionGeneration)
+                _activePriorityWarning = null;
+            if (message != null && message.Contains("恢复未完成，已保留记录。"))
+            {
+                int idx = message.IndexOf("恢复未完成，已保留记录。", StringComparison.Ordinal);
+                _activeRecoveryWarning = message.Substring(idx);
+                _activeRecoveryGeneration = _engine.SessionGeneration;
+            }
+            bool hasRecovery = !string.IsNullOrEmpty(_activeRecoveryWarning) && _activeRecoveryGeneration == _engine.SessionGeneration;
+            bool hasPriority = !string.IsNullOrEmpty(_activePriorityWarning) && _activePriorityGeneration == _engine.SessionGeneration;
+            string effectiveMessage = message;
+            if (hasRecovery && !isError && (effectiveMessage == null || !effectiveMessage.Contains("恢复未完成，已保留记录。")))
+                effectiveMessage = (effectiveMessage ?? "") + "\n" + _activeRecoveryWarning;
+            if (hasPriority && !isError && !isWarning && (effectiveMessage == null || !effectiveMessage.Contains(_activePriorityWarning)))
+                effectiveMessage = (effectiveMessage ?? "") + "\n" + _activePriorityWarning;
+            bool effectiveWarn = isWarning || hasRecovery || hasPriority;
+            _lastStatusProvider = null;
+            _lastStatusRaw = effectiveMessage;
+            _lastStatusError = isError;
+            _lastStatusWarn = effectiveWarn;
+            effectiveMessage = DiagLogger.RedactSensitivePaths(effectiveMessage);
+            ApplyStatus(Localization.T(effectiveMessage), isError, effectiveWarn);
+        }
+
+        private void UpdateStatusDynamic(Func<string> provider, bool isError, bool isWarning)
+        {
+            if (_activeRecoveryGeneration != _engine.SessionGeneration)
+                _activeRecoveryWarning = null;
+            if (_activePriorityGeneration != _engine.SessionGeneration)
+                _activePriorityWarning = null;
+            bool hasRecovery = !string.IsNullOrEmpty(_activeRecoveryWarning) && _activeRecoveryGeneration == _engine.SessionGeneration;
+            bool hasPriority = !string.IsNullOrEmpty(_activePriorityWarning) && _activePriorityGeneration == _engine.SessionGeneration;
+            bool effectiveWarn = isWarning || hasRecovery || hasPriority;
+            string savedRecovery = hasRecovery ? _activeRecoveryWarning : null;
+            string savedPriority = hasPriority ? _activePriorityWarning : null;
+            _lastStatusProvider = (hasRecovery || hasPriority) && !isError
+                ? (Func<string>)(() =>
+                {
+                    string text = provider();
+                    if (savedRecovery != null && (text == null || !text.Contains("恢复未完成，已保留记录。")))
+                        text = (text ?? "") + "\n" + Localization.T(DiagLogger.RedactSensitivePaths(savedRecovery));
+                    if (savedPriority != null && !isWarning && (text == null || !text.Contains(Localization.T(savedPriority))))
+                        text = (text ?? "") + "\n" + Localization.T(DiagLogger.RedactSensitivePaths(savedPriority));
+                    return text;
+                })
+                : provider;
+            _lastStatusRaw = null;
+            _lastStatusError = isError;
+            _lastStatusWarn = effectiveWarn;
+            ApplyStatus(DiagLogger.RedactSensitivePaths(_lastStatusProvider()), isError, effectiveWarn);
+        }
+
+        private void ApplyStatus(string localized, bool isError, bool isWarning)
+        {
+            string statusText = Localization.T("状态：") + localized;
             _lblStatus.Text = statusText;
             if (isError)
                 _lblStatus.ForeColor = ColorError;
@@ -943,7 +1039,7 @@ namespace PetitPlanetFpsUnlocker
 
             if (_trayIcon != null)
             {
-                string tip = "星布谷地 FPS 解锁 - " + message;
+                string tip = ProductInfo.Name + " - " + localized;
                 _trayIcon.Text = tip.Length > 63 ? tip.Substring(0, 63) : tip;
             }
         }
@@ -957,8 +1053,8 @@ namespace PetitPlanetFpsUnlocker
             {
                 _trayIcon.ShowBalloonTip(
                     2000,
-                    "星布谷地帧率解锁工具",
-                    "已最小化到系统托盘，双击恢复窗口或右键快捷切换帧率。",
+                    ProductInfo.Name,
+                    Localization.T("已最小化到系统托盘，双击恢复窗口或右键快捷切换帧率。"),
                     ToolTipIcon.Info);
             }
         }
@@ -978,19 +1074,66 @@ namespace PetitPlanetFpsUnlocker
                 HideToTray(showBalloon: false);
         }
 
+        protected override void WndProc(ref Message m)
+        {
+            // WinForms routes QUERYENDSESSION through FormClosing. Do not let
+            // the ordinary close path validate input or start tearing down yet.
+            if (m.Msg == 0x11) { m.Result = (IntPtr)1; return; }
+            if (m.Msg != 0x16) { base.WndProc(ref m); return; }
+            m.Result = IntPtr.Zero;
+            if (m.WParam == IntPtr.Zero || _finished) return;
+            _finished = _closing = true;
+            _commands.Cancel();
+            _discoveryTimer.Stop();
+            _pollExitTimer.Stop();
+            _fpsSaveTimer.Stop();
+            AppLifetime.Unlisten();
+            _trayIcon.Visible = false;
+            try
+            {
+                int requested;
+                bool valid = UiContract.Integer(_numFps.Text, 1, 1000, out requested);
+                if (_configDirty || _saveError || (valid && requested != _config.TargetFps) ||
+                    _config.LaunchArgs != _txtLaunchArgs.Text.Trim())
+                {
+                    var draft = _config.Snapshot();
+                    if (valid) draft.TargetFps = requested;
+                    draft.LaunchArgs = _txtLaunchArgs.Text.Trim();
+                    string feedback;
+                    if (!draft.PreserveDraft(out feedback)) DiagLogger.LogWarning("SessionDraft", feedback);
+                }
+            }
+            catch (Exception ex) { DiagLogger.LogException("UI", "SessionDraft", ex); }
+            // WM_ENDSESSION can precede completion of an ordinary async close.
+            // Dispose synchronously: the engine's stop wait is bounded.
+            Dispose();
+        }
+
+        private void RestoreDiscoveryIfPending(bool resumeDiscovery)
+        {
+            if (resumeDiscovery && !AppLifetime.Offline && _config.AutoAttach && !_closing && !_finished)
+                _discoveryTimer.Enabled = true;
+        }
+
         protected override async void OnFormClosing(FormClosingEventArgs e)
         {
             if (_finished) { base.OnFormClosing(e); return; }
             e.Cancel = true;
             if (_closing) return;
-            if (!_forceExit && e.CloseReason == CloseReason.UserClosing && _config.MinimizeToTrayOnClose)
+            bool forced = _forceExit;
+            _forceExit = false;
+            bool resumeDiscovery = _restoreDiscoveryOnCancel;
+            _restoreDiscoveryOnCancel = false;
+            if (!forced && e.CloseReason == CloseReason.UserClosing && _config.MinimizeToTrayOnClose)
             {
+                RestoreDiscoveryIfPending(resumeDiscovery);
                 HideToTray(!AppLifetime.Offline);
                 return;
             }
             int pendingNumber;
             if (!UiContract.Integer(_numFps.Text, 1, 1000, out pendingNumber))
             {
+                RestoreDiscoveryIfPending(resumeDiscovery);
                 RestoreFromTray();
                 _numFps.Focus();
                 UpdateStatus("请输入有效整数或按 Esc 取消输入，再退出。", true, false);
@@ -1005,26 +1148,36 @@ namespace PetitPlanetFpsUnlocker
             if (!FlushPendingConfigSave())
             {
                 RestoreFromTray();
-                if (MessageBox.Show(this, _lblStatus.Text + "\n另存本次设置并退出？选择“否”返回编辑。",
-                    "配置未保存", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                if (MessageBox.Show(this, _lblStatus.Text + "\n" + Localization.T("另存本次设置并退出？选择“否”返回编辑。"),
+                    Localization.T("配置未保存"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                {
+                    RestoreDiscoveryIfPending(resumeDiscovery);
+                    return;
+                }
                 string message;
                 bool preserved = _config.PreserveDraft(out message);
-                MessageBox.Show(this, message, "另存副本");
-                if (!preserved) return;
+                MessageBox.Show(this, Localization.T(message), Localization.T("另存副本"));
+                if (!preserved)
+                {
+                    RestoreDiscoveryIfPending(resumeDiscovery);
+                    return;
+                }
             }
             _closing = true;
             Enabled = false;
             _trayMenu.Enabled = false;
-            _forceExit = false;
-            bool discovering = _discoveryTimer.Enabled;
+            bool discovering = _discoveryTimer.Enabled || resumeDiscovery;
             _discoveryTimer.Stop();
             _pollExitTimer.Stop();
             await System.Threading.Tasks.Task.Yield();
-            if (!await _commands.ShutdownAsync(false))
+            if (_finished || IsDisposed) return;
+            bool stopped = await _commands.ShutdownAsync(false);
+            if (_finished || IsDisposed) return;
+            if (!stopped)
             {
                 _closing = false;
                 Enabled = _trayMenu.Enabled = true;
-                _discoveryTimer.Enabled = discovering && _config.AutoAttach;
+                _discoveryTimer.Enabled = discovering && !AppLifetime.Offline && _config.AutoAttach;
                 _pollExitTimer.Enabled = _engine.State == EngineState.MonitoringError;
                 RestoreFromTray();
                 return;
@@ -1037,13 +1190,14 @@ namespace PetitPlanetFpsUnlocker
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing)
+            if (disposing && !IsDisposed)
             {
                 _commands.Cancel();
                 if (_discoveryTimer != null) _discoveryTimer.Dispose();
                 if (_engine != null)
                 {
                     _engine.StatusChanged -= OnEngineStatusChanged;
+                    _engine.StatusReported -= OnEngineStatusReported;
                     _engine.StateChanged -= OnEngineStateChanged;
                     _engine.GameExited -= OnEngineGameExited;
                     _engine.Dispose();

@@ -25,6 +25,7 @@ namespace PetitPlanetFpsUnlocker
         internal static string ConfigPath { get { return AppConfig.LocalAppDataConfigFilePath; } }
         private static EventWaitHandle activate;
         private static RegisteredWaitHandle subscription;
+        internal const string GateFailure = "无法确认或唤醒已有实例，请检查系统托盘及两次启动的权限。";
         internal static Mutex Acquire(out bool owner)
         {
             string name = "PetitPlanetFpsUnlocker_SingleInstance_Mutex";
@@ -34,15 +35,31 @@ namespace PetitPlanetFpsUnlocker
                     name += "_ui_" + BitConverter.ToString(hash.ComputeHash(System.Text.Encoding.UTF8.GetBytes(
                         Path.GetFullPath(ConfigPath).ToUpperInvariant())));
             }
-            activate = new EventWaitHandle(false, EventResetMode.AutoReset, name + "_Activate");
-            var mutex = new Mutex(true, name, out owner);
-            if (!owner)
+            owner = false;
+            Mutex mutex = null;
+            bool acquired = false;
+            try
             {
-                activate.Set();
-                activate.Dispose();
-                activate = null;
+                bool newEvent;
+                activate = new EventWaitHandle(false, EventResetMode.AutoReset, name + "_Activate", out newEvent);
+                mutex = new Mutex(true, name, out owner);
+                if (!owner && (newEvent || !activate.Set())) return null;
+                acquired = true;
+                return mutex;
             }
-            return mutex;
+            catch (UnauthorizedAccessException) { return null; }
+            catch (WaitHandleCannotBeOpenedException) { return null; }
+            catch (IOException) { return null; }
+            catch (System.Security.SecurityException) { return null; }
+            finally
+            {
+                if (!acquired && mutex != null) mutex.Dispose();
+                if (!owner && activate != null)
+                {
+                    activate.Dispose();
+                    activate = null;
+                }
+            }
         }
         internal static void Listen(Action restore)
         {
@@ -61,7 +78,16 @@ namespace PetitPlanetFpsUnlocker
     // All methods start on the front end dispatcher. Worker continuations check the captured generation.
     internal sealed class SessionCommands
     {
-        internal static readonly int[] Presets = { 30,60,90,120,144,165,240,360,480,600,1000 };
+        internal static readonly int[] Presets = { 60, 90, 120, 240, 360, 480 };
+
+        // Validate the raw draft first. Only the single step may stop at a bound.
+        internal static bool TryStep(string text, int delta, out int target)
+        {
+            if (!UiContract.Integer(text, AppConfig.MinFps, AppConfig.MaxFps, out target)) return false;
+            if (delta != -1 && delta != 1) return false;
+            target = AppConfig.ClampFps(target + delta);
+            return true;
+        }
         private readonly FpsUnlockerEngine _engine;
         private readonly AppConfig _config;
         private readonly DiscoveryWindow _discovery = new DiscoveryWindow();
@@ -230,9 +256,17 @@ namespace PetitPlanetFpsUnlocker
                 UpdateStatus("正在停止管理…", false, false);
                 try
                 {
-                    bool stopped = await Task.Run(() => _engine.StopMonitoring());
-                    if (!ClosedUi) UpdateStatus(stopped ? "已停止管理，游戏将继续运行。" :
-                        "停止超时，请等待现有会话清理。", !stopped, false);
+                    string recoveryFailure = null;
+                    bool stopped = await Task.Run(() => _engine.StopMonitoring(out recoveryFailure));
+                    if (!ClosedUi)
+                    {
+                        if (!stopped)
+                            UpdateStatus("停止超时，请等待现有会话清理。", true, false);
+                        else if (!string.IsNullOrEmpty(recoveryFailure))
+                            UpdateStatus("已停止管理，游戏将继续运行。\n" + recoveryFailure, false, true);
+                        else
+                            UpdateStatus("已停止管理，游戏将继续运行。", false, false);
+                    }
                 }
                 catch (Exception ex) { if (!ClosedUi) UpdateStatus(ex.Message, true, false); }
                 finally { Stopping = false; NotifyChanged(); }
@@ -370,6 +404,17 @@ namespace PetitPlanetFpsUnlocker
             }
         }
 
+        private bool IgnoreLaunchResult(bool cancelled, bool handedOff, bool created)
+        {
+            if (ClosedUi || Closing) return true;
+            if (!cancelled) return false;
+            // _isLaunching serializes manual requests and blocks discovery until finally.
+            if (handedOff) Refresh(_engine.State);
+            else if (created && (_engine.State == EngineState.Idle || _engine.State == EngineState.GameExited || _engine.State == EngineState.UserStopped))
+                UpdateStatus("游戏进程已创建，工具未接管。若游戏仍在运行，可选择‘接管已运行游戏’。", false, true);
+            return true;
+        }
+
         internal async Task Launch()
         {
             if (AppLifetime.Offline || Closing || Stopping) return;
@@ -428,9 +473,10 @@ namespace PetitPlanetFpsUnlocker
                 string arguments;
                 try { arguments = request.LaunchArgs + DisplayManager.LaunchArguments(request); }
                 catch (IOException ex) { UpdateStatus(ex.Message, true, false); return; }
+                var outcome = new FpsUnlockerEngine.LaunchOutcome();
                 string promptIdentity = null, err = null;
-                bool ok = await Task.Run(() => _engine.StartLaunchAttempt(selectedPath, arguments, null, out promptIdentity, out err, request, cancelled));
-                if (ClosedUi || cancelled()) return;
+                bool ok = await Task.Run(() => _engine.StartLaunchAttempt(selectedPath, arguments, null, out promptIdentity, out err, request, cancelled, outcome));
+                if (IgnoreLaunchResult(cancelled(), ok, outcome.Created)) return;
 
                 if (!ok && promptIdentity != null)
                 {
@@ -440,14 +486,16 @@ namespace PetitPlanetFpsUnlocker
                         "说明：仅当您确认 PetitPlanet.exe 与 UnityPlayer.dll 均为可信原版文件时选择“是”继续（此确认仅对本次启动有效，不会写入配置文件，且不会跳过 PE、特征码、初始值及内存边界校验）。",
                         DiagLogger.RedactSensitivePaths(err));
 
-                    if (!Confirm("数字签名状态确认",prompt))
+                    bool approved = Confirm("数字签名状态确认",prompt);
+                    if (ClosedUi || Closing || cancelled()) return;
+                    if (!approved)
                     {
                         UpdateStatus("已取消启动未确认数字签名状态的程序。", isError: false, isWarning: true);
                         return;
                     }
 
-                    ok = await Task.Run(() => _engine.StartLaunchAttempt(selectedPath, arguments, promptIdentity, out promptIdentity, out err, request, cancelled));
-                    if (ClosedUi || cancelled()) return;
+                    ok = await Task.Run(() => _engine.StartLaunchAttempt(selectedPath, arguments, promptIdentity, out promptIdentity, out err, request, cancelled, outcome));
+                    if (IgnoreLaunchResult(cancelled(), ok, outcome.Created)) return;
                 }
 
                 if (!ok)

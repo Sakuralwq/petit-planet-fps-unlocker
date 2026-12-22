@@ -4,6 +4,7 @@
   <OutputType>Exe</OutputType>
   <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   <ImplicitUsings>enable</ImplicitUsings>
+  <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
  </PropertyGroup>
- <ItemGroup><Compile Include="LogTests.cs;../src/WinUI/LogReader.cs;../src/DiagLogger.cs"/></ItemGroup>
+ <ItemGroup><Compile Include="LogTests.cs;../src/WinUI/LogReader.cs;../src/DiagLogger.cs;../src/AssemblyInfo.cs"/></ItemGroup>
 </Project>

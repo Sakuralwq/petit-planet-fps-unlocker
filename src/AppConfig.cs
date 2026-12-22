@@ -118,6 +118,39 @@ namespace PetitPlanetFpsUnlocker
 
         public string GamePath { get; set; }
         public int TargetFps { get; set; }
+        // Empty selects the current system UI language independently for each front end.
+        internal string MainLanguage { get; set; }
+        internal string LiteLanguage { get; set; }
+
+        internal bool SaveLanguage(bool lite, string tag, AppConfig openDraft, out string error)
+        {
+            if (!ValidLanguage(lite, tag)) throw new ArgumentException("tag");
+            var next = Snapshot();
+            if (lite) next.LiteLanguage = tag;
+            else next.MainLanguage = tag;
+            bool ok = next.Save(out error);
+            PropagateSaveResult(next);
+            if (!ok) return false;
+            revision = next.revision;
+            MainLanguage = next.MainLanguage;
+            LiteLanguage = next.LiteLanguage;
+            // Lite may still have an uncommitted display dialog open.
+            if (openDraft != null)
+            {
+                openDraft.revision = revision;
+                openDraft.MainLanguage = MainLanguage;
+                openDraft.LiteLanguage = LiteLanguage;
+                openDraft.PropagateSaveResult(next);
+            }
+            return true;
+        }
+
+        private static bool ValidLanguage(bool lite, string tag)
+        {
+            return tag == "" || tag == "zh-CN" || tag == "en" ||
+                (!lite && (tag == "zh-TW" || tag == "ja" || tag == "ko"));
+        }
+
         internal string MonitorId { get; set; }
         internal WindowMode WindowMode { get; set; }
         internal int Width { get; set; }
@@ -129,7 +162,67 @@ namespace PetitPlanetFpsUnlocker
         internal bool AutoClose { get; set; }
         internal bool ReduceBackground { get; set; }
         internal int BackgroundFps { get; set; }
-        internal AppConfig Snapshot() { return (AppConfig)MemberwiseClone(); }
+        internal enum SaveOutcome
+        {
+            NotWritten,
+            Committed,
+            CommittedCleanupFailed,
+            DisplacedConflictRestored,
+            DisplacedConflictUnrestored,
+            VerificationPending
+        }
+
+        internal SaveOutcome LastSaveOutcome { get; private set; }
+        internal string LastCleanupWarning { get; private set; }
+        internal string LastConflictBackupPath { get; private set; }
+        internal string LastConflictDraftPath { get; private set; }
+        internal bool WriteBlocked { get; private set; }
+        internal string WriteBlockedReason { get; private set; }
+        internal Action<string> BeforeConflictRestoreForTest { get; set; }
+        internal Action<string> AfterConflictRestoreForTest { get; set; }
+        internal Action<string> BeforeBackupDeleteForTest { get; set; }
+        internal Action<string> BeforeVerifyAfterMoveForTest { get; set; }
+        internal Action<string> BeforeVerifyPriorBackupForTest { get; set; }
+        internal Action<string> BeforeVerifyActiveAfterReplaceForTest { get; set; }
+        internal Func<string, byte[], bool> WriteDraftOverrideForTest { get; set; }
+
+        private void ResetSaveResult()
+        {
+            LastSaveOutcome = SaveOutcome.NotWritten;
+            LastCleanupWarning = null;
+            LastConflictBackupPath = null;
+            LastConflictDraftPath = null;
+        }
+
+        private void PropagateSaveResult(AppConfig source)
+        {
+            if (WriteBlocked)
+                return;
+            LastSaveOutcome = source.LastSaveOutcome;
+            LastCleanupWarning = source.LastCleanupWarning;
+            LastConflictBackupPath = source.LastConflictBackupPath;
+            LastConflictDraftPath = source.LastConflictDraftPath;
+            if (source.WriteBlocked)
+            {
+                WriteBlocked = true;
+                WriteBlockedReason = source.WriteBlockedReason;
+            }
+        }
+
+        internal AppConfig Snapshot()
+        {
+            var copy = (AppConfig)MemberwiseClone();
+            if (!WriteBlocked)
+                copy.ResetSaveResult();
+            copy.BeforeConflictRestoreForTest = null;
+            copy.AfterConflictRestoreForTest = null;
+            copy.BeforeBackupDeleteForTest = null;
+            copy.BeforeVerifyAfterMoveForTest = null;
+            copy.BeforeVerifyPriorBackupForTest = null;
+            copy.BeforeVerifyActiveAfterReplaceForTest = null;
+            copy.WriteDraftOverrideForTest = null;
+            return copy;
+        }
 
         public bool AutoAttach { get; set; }
         public bool MinimizeOnLaunch { get; set; }
@@ -151,6 +244,7 @@ namespace PetitPlanetFpsUnlocker
             BackgroundFps = 30;
             GamePath = AppLifetime.Isolated ? string.Empty : DetectLocalGameExe();
             TargetFps = DefaultFps;
+            MainLanguage = LiteLanguage = "";
             MinimizeOnLaunch = true;
             MinimizeToTrayOnClose = true;
             LaunchArgs = string.Empty;
@@ -275,7 +369,7 @@ namespace PetitPlanetFpsUnlocker
             try
             {
                 string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-                result = ReplaceOrdinalIgnoreCase(result, TrimTrailingSeparator(localAppData), "%LOCALAPPDATA%");
+                result = DiagLogger.ReplaceOrdinalIgnoreCase(result, localAppData, "%LOCALAPPDATA%");
             }
             catch (Exception)
             {
@@ -285,7 +379,7 @@ namespace PetitPlanetFpsUnlocker
             try
             {
                 string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-                result = ReplaceOrdinalIgnoreCase(result, TrimTrailingSeparator(appData), "%APPDATA%");
+                result = DiagLogger.ReplaceOrdinalIgnoreCase(result, appData, "%APPDATA%");
             }
             catch (Exception)
             {
@@ -295,7 +389,7 @@ namespace PetitPlanetFpsUnlocker
             try
             {
                 string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-                result = ReplaceOrdinalIgnoreCase(result, TrimTrailingSeparator(userProfile), "%USERPROFILE%");
+                result = DiagLogger.ReplaceOrdinalIgnoreCase(result, userProfile, "%USERPROFILE%");
             }
             catch (Exception)
             {
@@ -306,35 +400,6 @@ namespace PetitPlanetFpsUnlocker
             // are consistently redacted in all user-facing errors and backup path notices.
             result = DiagLogger.RedactSensitivePaths(result);
             return result.Trim();
-        }
-
-        private static string TrimTrailingSeparator(string path)
-        {
-            if (string.IsNullOrEmpty(path))
-                return path;
-            return path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        }
-
-        private static string ReplaceOrdinalIgnoreCase(string input, string oldValue, string newValue)
-        {
-            if (string.IsNullOrEmpty(input) || string.IsNullOrEmpty(oldValue))
-                return input;
-
-            int index = input.IndexOf(oldValue, StringComparison.OrdinalIgnoreCase);
-            if (index < 0)
-                return input;
-
-            var sb = new StringBuilder(input.Length);
-            int start = 0;
-            while (index >= 0)
-            {
-                sb.Append(input, start, index - start);
-                sb.Append(newValue);
-                start = index + oldValue.Length;
-                index = input.IndexOf(oldValue, start, StringComparison.OrdinalIgnoreCase);
-            }
-            sb.Append(input, start, input.Length - start);
-            return sb.ToString();
         }
 
         /// <summary>
@@ -595,6 +660,91 @@ namespace PetitPlanetFpsUnlocker
             catch (DirectoryNotFoundException) { return ""; }
         }
 
+        private static bool TryFingerprint(string path, out string hash, out string readError)
+        {
+            readError = null;
+            try
+            {
+                hash = Fingerprint(path);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                hash = null;
+                readError = RedactUserPath(ex.Message);
+                return false;
+            }
+        }
+
+        private bool TrySaveRecoveryDraft(string filePath, byte[] bytes)
+        {
+            if (WriteDraftOverrideForTest != null)
+                return WriteDraftOverrideForTest(filePath, bytes);
+            return TryWriteCopy(filePath, bytes);
+        }
+
+        private static bool SafePathExists(string path)
+        {
+            try { return !string.IsNullOrEmpty(path) && File.Exists(path); }
+            catch { return false; }
+        }
+
+        // After a VerificationPending outcome, resync in-memory state from the actual active file once readable.
+        internal bool TryResyncFromActive(string path, out string warning)
+        {
+            lock (_activePathLock)
+            {
+                warning = null;
+                string before;
+                string readErr;
+                if (!TryFingerprint(path, out before, out readErr))
+                {
+                    warning = "无法核对活动配置（" + readErr + "）。";
+                    return false;
+                }
+                if (string.IsNullOrEmpty(before))
+                {
+                    warning = "活动配置文件不存在，尚未同步。";
+                    return false;
+                }
+                string loadWarning;
+                var active = OpenShared(path, out loadWarning);
+                if (active.revision != before)
+                {
+                    warning = "读取期间配置已改变，请重新打开。";
+                    return false;
+                }
+                GamePath = active.GamePath;
+                TargetFps = active.TargetFps;
+                MainLanguage = active.MainLanguage;
+                LiteLanguage = active.LiteLanguage;
+                MonitorId = active.MonitorId;
+                WindowMode = active.WindowMode;
+                Width = active.Width;
+                Height = active.Height;
+                Refresh = active.Refresh;
+                Priority = active.Priority;
+                CustomMode = active.CustomMode;
+                ChangeDesktop = active.ChangeDesktop;
+                AutoClose = active.AutoClose;
+                ReduceBackground = active.ReduceBackground;
+                BackgroundFps = active.BackgroundFps;
+                AutoAttach = active.AutoAttach;
+                MinimizeOnLaunch = active.MinimizeOnLaunch;
+                MinimizeToTrayOnClose = active.MinimizeToTrayOnClose;
+                LaunchArgs = active.LaunchArgs;
+                extra.Clear();
+                extra.Append(active.extra.ToString());
+                knownEntries = active.knownEntries;
+                revision = active.revision;
+                WriteBlocked = false;
+                WriteBlockedReason = null;
+                ResetSaveResult();
+                warning = loadWarning;
+                return true;
+            }
+        }
+
         internal static void ImportLegacy(string source, string target, out string warning)
         {
             warning = null;
@@ -674,10 +824,69 @@ namespace PetitPlanetFpsUnlocker
             }
         }
 
+        private static string FingerprintBytes(byte[] data)
+        {
+            using (var hash = System.Security.Cryptography.SHA256.Create())
+                return BitConverter.ToString(hash.ComputeHash(data));
+        }
+
+        private static string DescribeActiveConfig(string path)
+        {
+            try
+            {
+                string fp = Fingerprint(path);
+                if (fp.Length == 0) return "missing";
+                string text = File.ReadAllText(path, Utf8NoBom);
+                string[] lines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+                for (int i = 0; i < lines.Length; i++)
+                {
+                    string line = lines[i].Trim();
+                    if (line.StartsWith("TargetFps=", StringComparison.OrdinalIgnoreCase))
+                    {
+                        int fps;
+                        if (int.TryParse(line.Substring("TargetFps=".Length).Trim(), out fps) && IsValidFps(fps))
+                            return "TargetFps=" + fps;
+                    }
+                }
+                return "SHA256=" + fp.Replace("-", "").Substring(0, Math.Min(12, fp.Replace("-", "").Length));
+            }
+            catch
+            {
+                return "unreadable";
+            }
+        }
+
+        private static bool TryWriteCopy(string filePath, byte[] bytes)
+        {
+            try
+            {
+                using (var stream = new FileStream(filePath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    stream.Write(bytes, 0, bytes.Length);
+                    stream.Flush(true);
+                }
+                return Fingerprint(filePath) == FingerprintBytes(bytes);
+            }
+            catch
+            {
+                TryDeleteFile(filePath);
+                return false;
+            }
+        }
+
         // Do not apply a rejected settings dialog to the running application.
         internal bool SaveOptions(AppConfig draft, out string error)
         {
-            if (!draft.Save(out error)) return false;
+            if (WriteBlocked)
+            {
+                error = string.IsNullOrEmpty(WriteBlockedReason)
+                    ? "共享配置发生并发冲突，已停止自动写入，请核对后重新打开。"
+                    : WriteBlockedReason;
+                return false;
+            }
+            bool ok = draft.Save(out error);
+            PropagateSaveResult(draft);
+            if (!ok) return false;
             revision = draft.revision;
             MonitorId = draft.MonitorId;
             WindowMode = draft.WindowMode;
@@ -693,14 +902,40 @@ namespace PetitPlanetFpsUnlocker
             return true;
         }
 
+        internal bool MatchesExistingCopy(string existingPath, out string fileName)
+        {
+            fileName = null;
+            if (string.IsNullOrEmpty(existingPath)) return false;
+            try
+            {
+                if (!File.Exists(existingPath)) return false;
+                fileName = Path.GetFileName(existingPath);
+                byte[] expectedBytes = Utf8NoBom.GetBytes(SerializeToIni());
+                return Fingerprint(existingPath) == FingerprintBytes(expectedBytes);
+            }
+            catch
+            {
+                fileName = null;
+                return false;
+            }
+        }
+
         internal bool PreserveDraft(out string feedback)
         {
+            string savedPath;
+            return PreserveDraft(out feedback, out savedPath);
+        }
+
+        internal bool PreserveDraft(out string feedback, out string savedPath)
+        {
+            savedPath = null;
             string file = ActiveConfigFilePath + "." + Guid.NewGuid().ToString("N") + ".draft";
             try
             {
                 using (var stream = new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 using (var writer = new StreamWriter(stream)) writer.Write(SerializeToIni());
                 if (File.ReadAllText(file) != SerializeToIni()) throw new IOException("副本核对失败。");
+                savedPath = file;
                 feedback = "本次设置已另存到配置目录：" + Path.GetFileName(file);
                 return true;
             }
@@ -725,20 +960,250 @@ namespace PetitPlanetFpsUnlocker
         }
 
         // Inspect the actual displaced file, including edits after the last revision check.
+        // Restore the displaced external version only when the active path still holds our staged bytes.
         internal void ReplaceShared(string stage, string path)
         {
+            byte[] stageBytes = File.ReadAllBytes(stage);
+            string stageHash = FingerprintBytes(stageBytes);
+            SaveOutcome outcome;
+            string message;
+            ReplaceSharedCore(stage, path, stageHash, stageBytes, out outcome, out message);
+            LastSaveOutcome = outcome;
+            if (outcome == SaveOutcome.CommittedCleanupFailed)
+            {
+                LastCleanupWarning = message;
+                return;
+            }
+            if (outcome == SaveOutcome.Committed)
+            {
+                LastCleanupWarning = null;
+                return;
+            }
+            throw new IOException(message);
+        }
+
+        private void ReplaceSharedCore(
+            string stage,
+            string path,
+            string stageHash,
+            byte[] stageBytes,
+            out SaveOutcome outcome,
+            out string message)
+        {
             string prior = path + "." + Guid.NewGuid().ToString("N") + ".bak";
-            File.Replace(stage, path, prior);
-            if (Fingerprint(prior) != revision)
-                throw new IOException("替换时检测到外部更改。已写入本次设置，外部版本保存在 " +
-                    Path.GetFileName(prior) + "，请核对后重新打开。");
-            File.Delete(prior);
+            File.Replace(stage, path, prior, true);
+            // File.Replace has already published on disk; any subsequent failure must NEVER report NotWritten.
+            string priorHash;
+            string priorReadErr;
+            if (BeforeVerifyPriorBackupForTest != null) BeforeVerifyPriorBackupForTest(prior);
+            bool priorReadable = TryFingerprint(prior, out priorHash, out priorReadErr);
+            if (!priorReadable || priorHash.Length == 0)
+            {
+                string oursDraft = path + "." + Guid.NewGuid().ToString("N") + ".draft";
+                bool oursDraftSaved = TrySaveRecoveryDraft(oursDraft, stageBytes);
+                WriteBlocked = true;
+                LastConflictBackupPath = SafePathExists(prior) ? prior : null;
+                LastConflictDraftPath = oursDraftSaved ? oursDraft : null;
+                outcome = SaveOutcome.VerificationPending;
+                message = "配置替换已执行，但无法核验原备份，结果待核实。当前活动值：" +
+                    DescribeActiveConfig(path) +
+                    (LastConflictBackupPath != null ? ("；原外部版本保存在 " + Path.GetFileName(prior)) : "") +
+                    (oursDraftSaved ? ("；本次编辑保存在 " + Path.GetFileName(oursDraft)) : "；本次编辑副本写入失败") +
+                    "。已停止自动写入，请核对后重新打开。";
+                WriteBlockedReason = message;
+                return;
+            }
+
+            if (priorHash == revision)
+            {
+                string next;
+                string nextReadErr;
+                if (BeforeVerifyActiveAfterReplaceForTest != null) BeforeVerifyActiveAfterReplaceForTest(path);
+                bool nextReadable = TryFingerprint(path, out next, out nextReadErr);
+                if (!nextReadable || next.Length == 0)
+                {
+                    string oursDraft = path + "." + Guid.NewGuid().ToString("N") + ".draft";
+                    bool oursDraftSaved = TrySaveRecoveryDraft(oursDraft, stageBytes);
+                    WriteBlocked = true;
+                    LastConflictBackupPath = SafePathExists(prior) ? prior : null;
+                    LastConflictDraftPath = oursDraftSaved ? oursDraft : null;
+                    outcome = SaveOutcome.VerificationPending;
+                    message = "配置替换已执行，但保存后无法核验活动文件，结果待核实。当前活动值：" +
+                        DescribeActiveConfig(path) +
+                        (LastConflictBackupPath != null ? ("；原外部版本保存在 " + Path.GetFileName(prior)) : "") +
+                        (oursDraftSaved ? ("；本次编辑保存在 " + Path.GetFileName(oursDraft)) : "；本次编辑副本写入失败") +
+                        "。已停止自动写入，请核对后重新打开。";
+                    WriteBlockedReason = message;
+                    return;
+                }
+                if (next != stageHash)
+                {
+                    string oursDraft = path + "." + Guid.NewGuid().ToString("N") + ".draft";
+                    bool oursDraftSaved = TrySaveRecoveryDraft(oursDraft, stageBytes);
+                    WriteBlocked = true;
+                    LastConflictBackupPath = SafePathExists(prior) ? prior : null;
+                    LastConflictDraftPath = oursDraftSaved ? oursDraft : null;
+                    outcome = SaveOutcome.DisplacedConflictUnrestored;
+                    message = "替换时检测到外部更改，且活动文件已被第三方再次修改，未回写覆盖。当前活动值：" +
+                        DescribeActiveConfig(path) +
+                        (LastConflictBackupPath != null ? ("；原外部版本保存在 " + Path.GetFileName(prior)) : "") +
+                        (oursDraftSaved ? ("；本次编辑保存在 " + Path.GetFileName(oursDraft)) : "；本次编辑副本写入失败") +
+                        "。已停止自动写入，请核对后重新打开。";
+                    WriteBlockedReason = message;
+                    return;
+                }
+                revision = next;
+                try
+                {
+                    if (BeforeBackupDeleteForTest != null) BeforeBackupDeleteForTest(prior);
+                    File.Delete(prior);
+                    if (File.Exists(prior)) throw new IOException("备份文件仍存在。");
+                    outcome = SaveOutcome.Committed;
+                    message = null;
+                }
+                catch (Exception cleanupEx)
+                {
+                    outcome = SaveOutcome.CommittedCleanupFailed;
+                    message = "配置已保存，但清理临时备份失败：" + Path.GetFileName(prior) + "（" + RedactUserPath(cleanupEx.Message) + "）。";
+                }
+                return;
+            }
+
+            // Displaced conflict: external edit was moved to prior. Preserve our staged edit first.
+            string oursDraftPath = path + "." + Guid.NewGuid().ToString("N") + ".draft";
+            bool draftSaved = TrySaveRecoveryDraft(oursDraftPath, stageBytes);
+            if (BeforeConflictRestoreForTest != null) BeforeConflictRestoreForTest(path);
+
+            string currentHash;
+            string currentErr;
+            bool currentReadable = TryFingerprint(path, out currentHash, out currentErr);
+            WriteBlocked = true;
+            LastConflictDraftPath = draftSaved ? oursDraftPath : null;
+
+            if (!currentReadable || currentHash.Length == 0)
+            {
+                LastConflictBackupPath = SafePathExists(prior) ? prior : null;
+                outcome = SaveOutcome.VerificationPending;
+                message = "配置替换已执行，但无法核验当前活动文件，结果待核实。当前活动值：" +
+                    DescribeActiveConfig(path) +
+                    (LastConflictBackupPath != null ? ("；原外部版本保存在 " + Path.GetFileName(prior)) : "") +
+                    (draftSaved ? ("；本次编辑保存在 " + Path.GetFileName(oursDraftPath)) : "；本次编辑副本写入失败") +
+                    "。已停止自动写入，请核对后重新打开。";
+                WriteBlockedReason = message;
+                return;
+            }
+
+            if (currentHash != stageHash)
+            {
+                // A third writer already modified the active file. Never overwrite it.
+                LastConflictBackupPath = prior;
+                outcome = SaveOutcome.DisplacedConflictUnrestored;
+                message = "替换时检测到外部更改，且活动文件已被第三方再次修改，未回写覆盖。当前活动值：" +
+                    DescribeActiveConfig(path) + "；原外部版本保存在 " + Path.GetFileName(prior) +
+                    (draftSaved ? ("；本次编辑保存在 " + Path.GetFileName(oursDraftPath)) : "；本次编辑副本写入失败") +
+                    "。已停止自动写入，请核对后重新打开。";
+                WriteBlockedReason = message;
+                return;
+            }
+
+            string displacedByRestore = path + "." + Guid.NewGuid().ToString("N") + ".displaced.bak";
+            try
+            {
+                File.Replace(prior, path, displacedByRestore, true);
+            }
+            catch (Exception restoreEx)
+            {
+                LastConflictBackupPath = prior;
+                outcome = SaveOutcome.DisplacedConflictUnrestored;
+                message = "替换时检测到外部更改，但无法安全恢复外部版本（" + RedactUserPath(restoreEx.Message) +
+                    "）。当前活动值：" + DescribeActiveConfig(path) + "；原外部版本保存在 " + Path.GetFileName(prior) +
+                    (draftSaved ? ("；本次编辑保存在 " + Path.GetFileName(oursDraftPath)) : "；本次编辑副本写入失败") +
+                    "。已停止自动写入，请核对后重新打开。";
+                WriteBlockedReason = message;
+                return;
+            }
+
+            if (AfterConflictRestoreForTest != null) AfterConflictRestoreForTest(path);
+            string displacedHash;
+            string displacedErr;
+            if (!TryFingerprint(displacedByRestore, out displacedHash, out displacedErr) || displacedHash.Length == 0)
+            {
+                LastConflictBackupPath = SafePathExists(displacedByRestore) ? displacedByRestore : null;
+                outcome = SaveOutcome.VerificationPending;
+                message = "配置替换已执行，但恢复后无法核验备份副本，结果待核实。当前活动值：" +
+                    DescribeActiveConfig(path) +
+                    (LastConflictBackupPath != null ? ("；被替换的备份副本保存在 " + Path.GetFileName(displacedByRestore)) : "") +
+                    (draftSaved ? ("；本次编辑保存在 " + Path.GetFileName(oursDraftPath)) : "；本次编辑副本写入失败") +
+                    "。已停止自动写入，请核对后重新打开。";
+                WriteBlockedReason = message;
+                return;
+            }
+            if (displacedHash == stageHash)
+            {
+                if (draftSaved) TryDeleteFile(displacedByRestore);
+                bool backupDraftExists = !draftSaved && SafePathExists(displacedByRestore);
+                string restoredHash;
+                string restoredErr;
+                if (!TryFingerprint(path, out restoredHash, out restoredErr))
+                {
+                    LastConflictBackupPath = backupDraftExists ? displacedByRestore : null;
+                    if (!draftSaved) LastConflictDraftPath = backupDraftExists ? displacedByRestore : null;
+                    outcome = SaveOutcome.VerificationPending;
+                    message = "配置替换已执行，但恢复后无法核验活动文件，结果待核实。当前活动值：" +
+                        DescribeActiveConfig(path) +
+                        (draftSaved ? ("；本次编辑保存在 " + Path.GetFileName(oursDraftPath)) :
+                            (backupDraftExists ? ("；本次编辑保存在 " + Path.GetFileName(displacedByRestore)) : "；本次编辑副本写入失败")) +
+                        "。已停止自动写入，请核对后重新打开。";
+                    WriteBlockedReason = message;
+                    return;
+                }
+                if (restoredHash == priorHash)
+                {
+                    LastConflictBackupPath = null;
+                    if (!draftSaved) LastConflictDraftPath = backupDraftExists ? displacedByRestore : null;
+                    outcome = SaveOutcome.DisplacedConflictRestored;
+                    message = "替换时检测到外部更改，已恢复外部版本为活动配置，未覆盖。当前活动值：" +
+                        DescribeActiveConfig(path) +
+                        (draftSaved ? ("；本次编辑保存在 " + Path.GetFileName(oursDraftPath)) :
+                            (backupDraftExists ? ("；本次编辑保存在 " + Path.GetFileName(displacedByRestore)) : "；本次编辑副本写入失败")) +
+                        "。已停止自动写入，请核对后重新打开。";
+                    WriteBlockedReason = message;
+                    return;
+                }
+                LastConflictBackupPath = backupDraftExists ? displacedByRestore : null;
+                if (!draftSaved) LastConflictDraftPath = backupDraftExists ? displacedByRestore : null;
+                outcome = SaveOutcome.DisplacedConflictUnrestored;
+                message = "替换时检测到外部更改，恢复后活动文件再次发生变化。当前活动值：" +
+                    DescribeActiveConfig(path) +
+                    (draftSaved ? ("；本次编辑保存在 " + Path.GetFileName(oursDraftPath)) :
+                        (backupDraftExists ? ("；本次编辑保存在 " + Path.GetFileName(displacedByRestore)) : "；本次编辑副本写入失败")) +
+                    "。已停止自动写入，请核对后重新打开。";
+                WriteBlockedReason = message;
+                return;
+            }
+
+            // A third edit raced right into File.Replace during restore. Do not write path again.
+            LastConflictBackupPath = displacedByRestore;
+            outcome = SaveOutcome.DisplacedConflictUnrestored;
+            message = "替换时检测到外部更改，恢复期间出现第三次并发写入，未再次回写。当前活动值：" +
+                DescribeActiveConfig(path) + "；第三次写入保存在 " + Path.GetFileName(displacedByRestore) +
+                (draftSaved ? ("；本次编辑保存在 " + Path.GetFileName(oursDraftPath)) : "；本次编辑副本写入失败") +
+                "。已停止自动写入，请核对后重新打开。";
+            WriteBlockedReason = message;
         }
 
         internal bool SaveShared(string path, out string error)
         {
             lock (_activePathLock)
             {
+                if (WriteBlocked)
+                {
+                    error = string.IsNullOrEmpty(WriteBlockedReason)
+                        ? "共享配置发生并发冲突，已停止自动写入，请核对后重新打开。"
+                        : WriteBlockedReason;
+                    return false;
+                }
+                ResetSaveResult();
                 try
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(path));
@@ -750,25 +1215,77 @@ namespace PetitPlanetFpsUnlocker
                             return false;
                         }
                         // Stage and recheck after serialization, immediately before publication.
+                        string serialized = SerializeToIni();
+                        byte[] stageBytes = Utf8NoBom.GetBytes(serialized);
+                        string stageHash = FingerprintBytes(stageBytes);
                         string stage = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
                         try
                         {
-                            File.WriteAllText(stage, SerializeToIni(), new UTF8Encoding(false));
-                            if (Fingerprint(path) != revision) throw new IOException("写入期间共享配置已变化，未覆盖。");
-                            if (revision.Length == 0) File.Move(stage, path);
-                            else ReplaceShared(stage, path);
+                            File.WriteAllBytes(stage, stageBytes);
+                            if (Fingerprint(path) != revision)
+                            {
+                                error = "写入期间共享配置已变化，未覆盖。";
+                                return false;
+                            }
+                            if (revision.Length == 0)
+                            {
+                                File.Move(stage, path);
+                                // Once Move returns, publication occurred; verification failures are VerificationPending, never NotWritten.
+                                if (BeforeVerifyAfterMoveForTest != null) BeforeVerifyAfterMoveForTest(path);
+                                string next;
+                                string readErr;
+                                if (!TryFingerprint(path, out next, out readErr) || next.Length == 0 || next != stageHash)
+                                {
+                                    string oursDraft = path + "." + Guid.NewGuid().ToString("N") + ".draft";
+                                    bool oursDraftSaved = TrySaveRecoveryDraft(oursDraft, stageBytes);
+                                    WriteBlocked = true;
+                                    LastConflictBackupPath = null;
+                                    LastConflictDraftPath = oursDraftSaved ? oursDraft : null;
+                                    LastSaveOutcome = SaveOutcome.VerificationPending;
+                                    error = "配置创建已执行，但保存后无法核验活动文件，结果待核实。当前活动值：" +
+                                        DescribeActiveConfig(path) +
+                                        (oursDraftSaved ? ("；本次编辑保存在 " + Path.GetFileName(oursDraft)) : "；本次编辑副本写入失败") +
+                                        "。已停止自动写入，请核对后重新打开。";
+                                    WriteBlockedReason = error;
+                                    return false;
+                                }
+                                error = null;
+                                revision = next;
+                                LastSaveOutcome = SaveOutcome.Committed;
+                                return true;
+                            }
+                            SaveOutcome outcome;
+                            string message;
+                            ReplaceSharedCore(stage, path, stageHash, stageBytes, out outcome, out message);
+                            LastSaveOutcome = outcome;
+                            if (outcome == SaveOutcome.Committed)
+                            {
+                                LastCleanupWarning = null;
+                                error = null;
+                                return true;
+                            }
+                            if (outcome == SaveOutcome.CommittedCleanupFailed)
+                            {
+                                LastCleanupWarning = message;
+                                error = null;
+                                return true;
+                            }
+                            error = message;
+                            return false;
                         }
                         finally { TryDeleteFile(stage); }
-                        string next = Fingerprint(path);
-                        if (next == "" || File.ReadAllText(path) != SerializeToIni())
-                            throw new IOException("保存后的配置核对失败。");
-                        error = null;
-                        revision = next;
-                        return true;
                     }
                 }
                 catch (Exception ex)
                 {
+                    if (LastSaveOutcome == SaveOutcome.DisplacedConflictRestored ||
+                        LastSaveOutcome == SaveOutcome.DisplacedConflictUnrestored ||
+                        LastSaveOutcome == SaveOutcome.VerificationPending)
+                    {
+                        error = string.IsNullOrEmpty(WriteBlockedReason) ? RedactUserPath(ex.Message) : WriteBlockedReason;
+                        return false;
+                    }
+                    LastSaveOutcome = SaveOutcome.NotWritten;
                     error = "保存共享配置失败：" + RedactUserPath(ex.Message);
                     return false;
                 }
@@ -895,6 +1412,17 @@ namespace PetitPlanetFpsUnlocker
                         {
                             hasInvalidEntries = true;
                         }
+                        break;
+
+                    case "MainLanguage":
+                    case "LiteLanguage":
+                        if (ValidLanguage(key == "LiteLanguage", val))
+                        {
+                            if (key == "LiteLanguage") cfg.LiteLanguage = val;
+                            else cfg.MainLanguage = val;
+                            validKeyCount++;
+                        }
+                        else hasInvalidEntries = true;
                         break;
 
                     case "TargetFps":
@@ -1062,6 +1590,8 @@ namespace PetitPlanetFpsUnlocker
             sb.AppendLine("# PetitPlanet FPS Unlocker Configuration");
             sb.AppendLine("GamePath=" + safeGamePath);
             sb.AppendLine("TargetFps=" + safeFps);
+            sb.AppendLine("MainLanguage=" + MainLanguage);
+            sb.AppendLine("LiteLanguage=" + LiteLanguage);
             sb.AppendLine("MinimizeOnLaunch=" + MinimizeOnLaunch);
             sb.AppendLine("MinimizeToTrayOnClose=" + MinimizeToTrayOnClose);
             sb.AppendLine("MonitorId=" + SanitizeSingleLine(MonitorId));

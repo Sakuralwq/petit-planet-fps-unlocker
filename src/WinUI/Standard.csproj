@@ -9,7 +9,7 @@
     <WindowsAppSDKDeploymentManagerInitialize>false</WindowsAppSDKDeploymentManagerInitialize>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <PlatformTarget>x64</PlatformTarget>
-    <Version>1.0.3</Version>
+    <Version>1.0.4</Version>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <AssemblyName>PetitPlanetFpsUnlocker</AssemblyName>
     <ApplicationIcon>Assets/Farm.ico</ApplicationIcon>
@@ -24,11 +24,11 @@
     <PublishTrimmed>false</PublishTrimmed>
   </PropertyGroup>
   <ItemGroup>
-    <FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms" />
     <Content Update="Assets/Farm.ico" CopyToOutputDirectory="PreserveNewest" />
     <Content Update="Assets/Farm.png" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="../*.cs" Exclude="../MainForm.cs;../OptionsForm.cs;../Program.cs" />
     <PackageReference Include="Microsoft.WindowsAppSDK.Runtime" Version="2.7.2" />
     <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.2" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3719.77" ExcludeAssets="all" PrivateAssets="all" />
   </ItemGroup>
 </Project>

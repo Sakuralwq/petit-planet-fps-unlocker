@@ -140,13 +140,18 @@ namespace PetitPlanetFpsUnlocker
             return FindSingle(out error, out ignored);
         }
 
+        private static readonly uint CurrentSessionId = GetCurrentSessionId();
+        private static uint GetCurrentSessionId()
+        {
+            using (var current = Process.GetCurrentProcess()) return (uint)current.SessionId;
+        }
+
         internal static GameCandidate FindSingle(out string error, out ModuleResult failure)
         {
             error = null;
             failure = new ModuleResult();
             GameCandidate found = null;
-            uint session;
-            using (var current = Process.GetCurrentProcess()) session = (uint)current.SessionId;
+            uint session = CurrentSessionId;
             IntPtr snapshot = NativeMethods.CreateToolhelp32Snapshot(2, 0);
             if (snapshot == NativeMethods.INVALID_HANDLE_VALUE) { failure = ModuleResult.Fail(ModuleState.EnumerationFailed, "CreateToolhelp32Snapshot/Processes", Marshal.GetLastWin32Error()); error = failure.Message; return null; }
             try

@@ -19,7 +19,7 @@ namespace PetitPlanetFpsUnlocker
         internal DisplayManager.Mode Current;
         public override string ToString()
         {
-            return Label + " " + Screen.DeviceName + (Screen.Primary ? "（主）" : " ") + Current;
+            return Label + " " + Screen.DeviceName + (Screen.Primary ? "（主） " : " ") + Current;
         }
     }
 
@@ -117,6 +117,33 @@ namespace PetitPlanetFpsUnlocker
                     Id = known && !string.IsNullOrEmpty(device.Id) ? device.Id : screen.DeviceName });
             }
             return list;
+        }
+
+        internal static int ResolveMonitorIndex(List<MonitorTarget> list, string preferredId)
+        {
+            if (list == null || list.Count == 0) return -1;
+            var ids = new List<string>(list.Count);
+            var primaries = new List<bool>(list.Count);
+            for (int i = 0; i < list.Count; i++)
+            {
+                ids.Add(list[i].Id);
+                primaries.Add(list[i].Screen.Primary);
+            }
+            return ResolveMonitorIdIndex(ids, primaries, preferredId);
+        }
+
+        internal static int ResolveMonitorIdIndex(IList<string> ids, IList<bool> primaries, string preferredId)
+        {
+            if (ids == null || ids.Count == 0) return -1;
+            if (string.IsNullOrEmpty(preferredId))
+            {
+                for (int i = 0; i < ids.Count; i++)
+                    if (primaries != null && i < primaries.Count && primaries[i]) return i;
+                return -1;
+            }
+            for (int i = 0; i < ids.Count; i++)
+                if (ids[i] == preferredId) return i;
+            return -1;
         }
 
         internal static MonitorTarget Find(string id)
@@ -272,15 +299,19 @@ namespace PetitPlanetFpsUnlocker
         {
             if (!changeMode) return;
             MonitorTarget monitor = Find(monitorId);
-            if (monitor == null) throw new IOException("原显示器已断开，保留恢复记录。");
+            if (monitor == null) throw new IOException(Disconnected);
             if (monitor.Current.Same(before)) return;
-            if (!monitor.Current.Same(requested)) throw new IOException("显示模式已由其他程序更改，保留恢复记录。");
+            if (!monitor.Current.Same(requested)) throw new IOException(ChangedMode);
             Change(monitor, before);
         }
+
+        private const string Disconnected = "原显示器已断开，请重新连接原屏后重开工具。";
+        private const string ChangedMode = "显示模式已更改，保留当前桌面。请核对显示设置，确认后再恢复原模式并重开工具。";
 
         internal string Recover()
         {
             if (!File.Exists(journal)) return null;
+            string guidance = @"恢复记录损坏或不可读。请备份 %LOCALAPPDATA%\PetitPlanetFpsUnlocker\display-recovery.dat 并反馈。";
             try
             {
                 using (var reader = new BinaryReader(File.OpenRead(journal)))
@@ -297,6 +328,7 @@ namespace PetitPlanetFpsUnlocker
                         reader.BaseStream.Length - reader.BaseStream.Position != 64)
                         throw new InvalidDataException();
                 }
+                guidance = "旧游戏仍在运行或无法确认已退出，请退出旧游戏后重开工具。";
                 using (var process = NativeMethods.OpenProcess(0x1000 | 0x100000, false, pid))
                 {
                     if (process.IsInvalid && Marshal.GetLastWin32Error() != 87) throw new IOException("无法确认旧进程是否退出。");
@@ -309,11 +341,17 @@ namespace PetitPlanetFpsUnlocker
                             throw new IOException("旧游戏仍在运行或无法确认退出，请退出游戏后重试恢复。");
                     }
                 }
+                guidance = "请核对原显示器、显示模式及记录访问权限后重开工具。";
                 RestoreMode();
                 File.Delete(journal);
                 return "已清理上次会话并核对原显示配置。";
             }
-            catch (Exception ex) { return "恢复未完成，已保留记录。" + ex.Message; }
+            catch (Exception ex)
+            {
+                if (ex.Message == Disconnected || ex.Message == ChangedMode) guidance = ex.Message;
+                return "恢复未完成，已保留记录。" + guidance +
+                    "\n记录未解决前，显示、窗口或优先级调整可能无法应用。帧率监控状态请查看当前会话。";
+            }
         }
 
         internal static int ReadStyle(IntPtr hwnd, int index)
@@ -418,8 +456,11 @@ namespace PetitPlanetFpsUnlocker
             }
         }
 
+        internal bool LastApplyPriorityFailed { get; private set; }
+
         internal string Apply(AppConfig config, uint processId, long start, IntPtr handle, IntPtr hwnd, bool attached)
         {
+            LastApplyPriorityFailed = false;
             if (!GameDiscovery.IsCurrent(handle, processId, start)) throw new IOException("游戏进程已变化。");
             pid = processId;
             created = start;
@@ -495,7 +536,8 @@ namespace PetitPlanetFpsUnlocker
             }
             if (config.Priority != 0 && !ApplyPriority())
             {
-                const string message = "优先级调整失败或不受支持，帧率监控继续。";
+                LastApplyPriorityFailed = true;
+                const string message = "优先级调整失败或不受支持，帧率监控继续。已保留配置，将在下次启动或接管时重试。";
                 DiagLogger.LogWarning("Priority", message);
                 return message;
             }
@@ -576,9 +618,11 @@ namespace PetitPlanetFpsUnlocker
             if (issues.Count == 0)
             {
                 try { File.Delete(journal); pending = false; }
-                catch (Exception ex) { issues.Add(ex.Message); }
+                catch (Exception ex) { issues.Add(DiagLogger.RedactSensitivePaths(ex.Message)); }
             }
-            return issues.Count == 0 ? null : "恢复未完成，保留恢复记录。" + string.Join(" ", issues);
+            return issues.Count == 0 ? null : "恢复未完成，已保留记录。" +
+                DiagLogger.RedactSensitivePaths(string.Join(" ", issues)) +
+                "\n记录未解决前，显示、窗口或优先级调整可能无法应用。帧率监控状态请查看当前会话。";
         }
     }
 }

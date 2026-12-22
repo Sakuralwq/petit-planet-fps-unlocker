@@ -9,11 +9,11 @@
 ```powershell
 git clone https://github.com/Sakuralwq/petit-planet-fps-unlocker.git
 cd petit-planet-fps-unlocker
-./scripts/package.ps1 -Product ./dist/release
-./scripts/release-draft.ps1 -Product ./dist/release -VerifyOnly
+./scripts/package.ps1 -Product ./dist/candidate -Iscc $env:ISCC
+./scripts/test-all.ps1
 ```
 
-选择新输出目录，保留原有验收文件。只构建 Lite 可运行 ./scripts/build.ps1，默认生成 dist/PetitPlanetFpsUnlocker.exe。完整测试使用 ./scripts/test.ps1，须在授权的隔离环境执行。日志读取测试可单独运行 dotnet run --project qa/LogTests.csproj。
+选择新输出目录，保留原有验收文件。只构建 Lite 可运行 ./scripts/build.ps1，默认生成 dist/PetitPlanetFpsUnlocker-Lite.exe。完整测试使用 ./scripts/test-all.ps1，须在授权的隔离环境执行。日志读取测试可单独运行 dotnet run --project qa/LogTests.csproj。
 
 附加配置契约测试可在仓库根目录运行。使用独立临时目录，避免测试间共享状态。
 
@@ -23,9 +23,9 @@ $oldTemp, $oldTmp = $env:TEMP, $env:TMP
 try {
     $env:TEMP = $env:TMP = $work.FullName
     $sources = Get-ChildItem src/*.cs -File | Where-Object Name -ne 'Program.cs'
-    & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /platform:x64 "/out:$work/contracts.exe" qa/Contracts.cs $sources.FullName
+    & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /platform:x64 "/out:$work/contracts.exe" (Resolve-Path qa/Contracts.cs).Path (Resolve-Path qa/LanguageTests.cs).Path $sources.FullName
     if ($LASTEXITCODE) { throw 'Compilation failed' }
-    & "$work/contracts.exe"
+    & "$work/contracts.exe" --offline-ui-test
     if ($LASTEXITCODE) { throw 'Contract check failed' }
 } finally {
     $env:TEMP, $env:TMP = $oldTemp, $oldTmp
@@ -79,7 +79,7 @@ try {
 3. 确认 `git status` 中未包含 `config.ini`、`*.exe` 等本地产物或个人路径。
 4. 提交 PR 并按模板填写变更说明与测试结果，等待维护者审查和构建、测试通过后合并。
 
-## v1.0.3 双前端
+## 双前端
 
 运行 pwsh -File scripts/build-standard.ps1 构建 x64 的 WinUI 项目。需要 .NET 10 SDK。锁文件固定 WinUI 3 投影与 Windows App Runtime 2.7.2 依赖。程序使用系统桌面运行时，请保留完整目录。UI 与受控回归分别记录。SessionCommands.cs 负责共享命令，WinUI 子目录不进入 Lite 编译列表。双版本打包使用 scripts/package.ps1。手动工作流不负责公开发布。
 
@@ -91,15 +91,17 @@ try {
 
 .github/workflows/build.yml 只接受 workflow_dispatch。经授权后在 Windows 托管环境打包、测试并再次验包，上传 ZIP、Lite EXE 和 SHA256SUMS.txt。推送与标签不会触发自动发布。
 
-## 发布核验
+## 正式版发布核验
+
+使用 package.ps1 在新目录生成发行制品。发布前请确认授权。
 
 1. 审核源码、工作流和测试记录。仅在授权的隔离环境运行完整回归。验证构建与已验收产物分开保存。
-2. 确认工作树干净，核对目标提交、标签和远程发布状态。校验目录中的 ZIP、Lite EXE 与 SHA256SUMS.txt。下列变量分别取自正式版本和独立验收记录。$sumHash 是 SHA256SUMS.txt 自身的小写 SHA256，$folder 仅含三份附件。
+2. 确认工作树干净，核对目标提交、标签和远程发布状态。校验目录中的 Setup、ZIP、Lite EXE 与 SHA256SUMS.txt。下列变量分别取自正式版本和独立验收记录。$sumHash 是 SHA256SUMS.txt 自身的小写 SHA256，$folder 仅含四份附件。
 
 ```powershell
-./scripts/release-draft.ps1 -Product $folder -ExpectedHash $sumHash -VerifyOnly
+./scripts/release-draft.ps1 -Product $folder -ExpectedHash $sumHash -VerifyOnly -IncludeSetup
 # 取得发布授权且远端标签指向当前提交后创建草稿
 ./scripts/release-draft.ps1 -Tag $tag -Product $folder -ExpectedHash $sumHash -ExpectedLiteSize $liteBytes -ExpectedZipSize $zipBytes
 ```
 
-3. 从草稿重新下载三个附件，逐一比对名称、大小和 SHA256。经授权公开后再次下载核验。不要覆盖已有标签或替换已发布文件。
+3. 从草稿重新下载四个附件，逐一比对名称、大小和 SHA256。经授权公开后再次下载核验。不要覆盖已有标签或替换已发布文件。

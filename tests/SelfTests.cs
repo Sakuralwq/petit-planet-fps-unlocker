@@ -36,6 +36,7 @@ namespace PetitPlanetFpsUnlocker.Tests
 
             try
             {
+                RunTest("[104] Cancel before and after launch handoff", TestLaunchCancellation);
                 RunTest("[103] ImportShared", TestImportShared);
                 RunTest("[103] ConflictShared", TestConflictShared);
                 RunTest("[103] SharedRevision", TestSharedRevision);
@@ -134,7 +135,9 @@ namespace PetitPlanetFpsUnlocker.Tests
                 RunTest("[Windows integration] Protected scan, write and independent readback", TestLiveFps);
                 RunTest("[Windows integration] Adopt independent child, reject reuse and detach", TestAttachment);
                 RunTest("[Windows integration] Different mapping stops before FPS update", TestOtherMapping);
-                RunTest("[Windows API] Four read-only registry views", TestRegistryViews);
+                if (Environment.GetEnvironmentVariable("PP_SKIP_HOST_REGISTRY") == "1")
+                    Console.WriteLine("SKIP host registry views");
+                else RunTest("[Windows API] Four read-only registry views", TestRegistryViews);
                 RunTest("[Filesystem] Missing, stale and malformed registry candidates", TestRegistryCandidates);
                 RunTest("[Windows API] Read-only display enumeration and requests", TestDisplayChoices);
                 RunTest("[Windows integration] Controlled window, journal and priority", TestWindowRecovery);
@@ -174,6 +177,8 @@ namespace PetitPlanetFpsUnlocker.Tests
                 RunTest("[R3] Detached", TestR3Detached);
                 RunTest("[R3] Rejected", TestR3Rejected);
                 RunTest("[R3] MissingInstall", TestR3MissingInstall);
+                RunTest("[R2-P1-03] RecoveryWarningPreserved", TestP103RecoveryWarningPreserved);
+                RunTest("[R2-P2-06] LiteCancelClose", TestP206LiteCancelClose);
             }
             finally
             {
@@ -576,7 +581,10 @@ namespace PetitPlanetFpsUnlocker.Tests
                         Assert(File.Exists(journal), "Persisted before changes");
                         AssertEqual(mode == WindowMode.Windowed ? 0xcf0000 : 0,
                             DisplayManager.ReadStyle(window.Handle, -16) & 0xcf0000, "Read back actual window frame");
-                        Assert(new DisplayManager(journal).Recover().Contains("保留") && File.Exists(journal), "Do not recover a live session");
+                        var originalBytes = File.ReadAllBytes(journal);
+                        string guidance = new DisplayManager(journal).Recover();
+                        Assert(guidance.Contains("保留") && guidance.Contains("退出旧游戏") && guidance.Contains("帧率监控") &&
+                            File.Exists(journal) && File.ReadAllBytes(journal).SequenceEqual(originalBytes), "Do not recover a live session");
                         if (mode == WindowMode.FullWindow)
                             AssertEqual(DisplayManager.Find("").Screen.Bounds, window.Bounds, "Borderless fullscreen covers primary");
                         owner.Refresh();
@@ -660,14 +668,23 @@ namespace PetitPlanetFpsUnlocker.Tests
             using (var form = new MainForm(config))
             {
                 var group = form.Controls.OfType<System.Windows.Forms.GroupBox>().Single();
-                var slider = group.Controls.OfType<System.Windows.Forms.TrackBar>().Single();
-                var number = group.Controls.OfType<System.Windows.Forms.NumericUpDown>().Single();
-                Assert(slider.Minimum == 1 && slider.Maximum == 1000 && number.Minimum == 1 && number.Maximum == 1000,
-                    "All controls share the configured range");
-                Assert(number.Value == 1000 && slider.Value == 1000, "Restore the maximum");
-                Assert(group.Text.Contains("1000 FPS") && DiagLogger.ToolVersion == "1.0.3" && form.Text.Contains(DiagLogger.ToolVersion) && form.Text.Contains("Lite"), "Title and group keep units and version");
-                AssertEqual(11,group.Controls.OfType<System.Windows.Forms.Button>().Count(),"All numeric presets");
-                foreach (int fps in new[] { 30, 60, 90, 120, 144, 165, 240, 360, 480, 600, 1000 })
+                Assert(!group.Controls.OfType<System.Windows.Forms.TrackBar>().Any(), "No target slider or tab stop");
+                var number = (System.Windows.Forms.TextBox)group.Controls["ExactFps"];
+                Assert(number.Text == "1000" && config.TargetFps == 1000, "Restore the maximum");
+                Assert(group.Text.Contains("1000 FPS") && DiagLogger.ToolVersion == ProductInfo.Display && DiagLogger.ToolVersion == "1.0.4" && form.Text == "PetitPlanetFpsUnlocker Lite · 1.0.4", "Title and group keep units and version");
+                var fixedTargets = new[] { 60, 90, 120, 240, 360, 480 };
+                var presets = group.Controls.OfType<System.Windows.Forms.Button>()
+                    .Where(b => b.Name.StartsWith("Preset")).OrderBy(b => b.Left).ToArray();
+                Assert(fixedTargets.SequenceEqual(SessionCommands.Presets) &&
+                       presets.Select(b => b.Text).SequenceEqual(fixedTargets.Select(n => n.ToString())) &&
+                       presets.Select(b => b.Top).Distinct().Count() == 1, "One fixed row, matching the shared tray menu");
+                var up = group.Controls["FpsUp"];
+                var down = group.Controls["FpsDown"];
+                Assert(number.Right <= up.Left && up.Right <= down.Left && up.Top == down.Top &&
+                    up.TabStop && down.TabStop && !up.CausesValidation && !down.CausesValidation &&
+                    !string.IsNullOrEmpty(up.AccessibleName) && !string.IsNullOrEmpty(down.AccessibleName),
+                    "Accessible inline step buttons, no premature validation");
+                foreach (int fps in fixedTargets)
                 {
                     var button = group.Controls.OfType<System.Windows.Forms.Button>().Single(
                         item => item.Text == fps.ToString());
@@ -675,15 +692,26 @@ namespace PetitPlanetFpsUnlocker.Tests
                     var size = System.Windows.Forms.TextRenderer.MeasureText(button.Text, button.Font);
                     Assert(size.Width <= button.Width - 4 && size.Height <= button.Height - 2, "No hidden suffix or clipping " + fps);
                 }
-                slider.Value = 1;
-                Assert(number.Value == 1 && config.TargetFps == 1, "Slider updates numeric input and configuration");
-                foreach (string invalid in new[] { "0", "-1", "1001", "99999999999999999999999999999999999999", "abc" })
+                foreach (int target in new[] { 165, 144, 180, 600, 1000, 1, 90 })
+                {
+                    number.Text = target.ToString();
+                    form.CommitPendingFpsInput();
+                    Assert(config.TargetFps == target && form.Engine.TargetFps == target, "Typed FPS " + target);
+                    AssertEqual(target==90 ? 1 : 0, presets.Count(b => b.BackColor != System.Drawing.Color.White),
+                        "Only exact matches highlighted");
+                }
+                int stepped;
+                Assert(SessionCommands.TryStep("1", -1, out stepped) && stepped == 1 &&
+                    SessionCommands.TryStep("1000", 1, out stepped) && stepped == 1000 &&
+                    SessionCommands.TryStep("239", 1, out stepped) && stepped == 240 &&
+                    SessionCommands.TryStep("90", 1, out stepped) && stepped == 91 &&
+                    SessionCommands.TryStep("91", -1, out stepped) && stepped == 90, "Shared one-step bounds");
+                foreach (string invalid in new[] { "", " ", "0", "-1", "1.2", "1001", "99999999999999999999999999999999999999", "abc" })
                 {
                     number.Text = invalid;
                     form.CommitPendingFpsInput();
-                    int value;
-                    Assert(int.TryParse(number.Text, out value) && AppConfig.IsValidFps(value) && slider.Value == value &&
-                        config.TargetFps == value && form.Engine.TargetFps == value, "Reject invalid typed FPS: " + invalid);
+                    Assert(!SessionCommands.TryStep(invalid, 1, out stepped) && number.Text == invalid &&
+                        config.TargetFps == 90 && form.Engine.TargetFps == 90, "Retain invalid draft without applying it: " + invalid);
                 }
             }
         }
@@ -3956,6 +3984,53 @@ namespace PetitPlanetFpsUnlocker.Tests
                 Assert(redacted.IndexOf(@"<local-path>\PetitPlanet.exe", StringComparison.OrdinalIgnoreCase) >= 0,
                     "Filename should remain readable as <local-path>\\PetitPlanet.exe: " + redacted);
             }
+        }
+
+        private static void TestLaunchCancellation()
+        {
+            string path=Path.Combine(AppLifetime.TestRoot,"PetitPlanet.exe");
+            File.WriteAllText(path,"fixture for path validation only");
+            try
+            {
+                foreach(string stage in new[]{"before","handoff","closed","after"})
+                {
+                    var backend=new FakeProcessBackend();
+                    using(var engine=new FpsUnlockerEngine(backend))
+                    {
+                        string message=null;
+                        bool closed=false, refreshed=false;
+                        var commands=new SessionCommands(new AppConfig { MinimizeOnLaunch=false }, engine)
+                        {
+                            PathText=()=>path, Arguments=()=>"", Closed=()=>closed, Save=()=>{}, Commit=()=>{},
+                            Status=(text,error,warning)=>message=text, Refresh=s=>refreshed=true
+                        };
+                        engine.StateChanged+=state=>{
+                            if(stage=="before" && state==EngineState.Launching ||
+                               stage=="after" && state==EngineState.Initializing)commands.Cancel();
+                        };
+                        engine.BeforeSessionStartForTest=()=>{
+                            if(stage=="closed")closed=true;
+                            if(stage=="handoff"||closed)commands.Cancel();
+                        };
+                        Assert(System.Threading.Tasks.Task.Run(()=>commands.Launch()).Wait(5000),"launch completed");
+                        Assert(backend.CreateProcessCallCount==(stage=="before"?0:1),"single creation at "+stage);
+                        if(stage=="after")
+                        {
+                            Assert(WaitUntil(()=>engine.IsRunning,3000) && refreshed && message==null,"handed-off session remains manageable");
+                            Assert(engine.StopMonitoring(),"session stopped");
+                            continue;
+                        }
+                        Assert(backend.WriteCallCount==0 && !engine.IsRunning && !commands.Busy,"no monitoring "+stage);
+                        if(stage!="before")
+                            Assert(backend.IsHandleClosed(backend.LastCreatedHandle) && backend.CloseCallCount==1,"close once");
+                        if(stage=="handoff")
+                            Assert(message!=null && message.Contains("游戏进程已创建，工具未接管") && message.Contains("若游戏仍在运行"),
+                                "post-create cancellation must warn: "+(message??"<silent>"));
+                        else Assert(message==null,"suppress inapplicable notice");
+                    }
+                }
+            }
+            finally { File.Delete(path); }
         }
 
         private static void TestR3ConfigBackupRestoreSafety()

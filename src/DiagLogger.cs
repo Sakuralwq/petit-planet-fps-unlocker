@@ -11,7 +11,7 @@ namespace PetitPlanetFpsUnlocker
     /// </summary>
     public static class DiagLogger
     {
-        public const string ToolVersion = "1.0.3";
+        public const string ToolVersion = ProductInfo.Display;
         internal const long MaxLogFileBytes = 256 * 1024;
 
         private static readonly object _logLock = new object();
@@ -278,7 +278,7 @@ namespace PetitPlanetFpsUnlocker
             return sb.ToString();
         }
 
-        private static string ReplaceOrdinalIgnoreCase(string input, string pattern, string replacement)
+        internal static string ReplaceOrdinalIgnoreCase(string input, string pattern, string replacement)
         {
             if (string.IsNullOrEmpty(input) || string.IsNullOrEmpty(pattern))
                 return input;

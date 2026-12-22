@@ -7,10 +7,10 @@
   </Grid>
   <Grid ColumnDefinitions="*,*,*,*" ColumnSpacing="6">
    <ComboBox x:Name="SourceFile" SelectedIndex="0" HorizontalAlignment="Stretch" AutomationProperties.Name="日志来源" SelectionChanged="SelectFile">
-    <x:String>全部来源</x:String><x:String>当前</x:String><x:String>轮转</x:String>
+    <ComboBoxItem Content="全部来源"/><ComboBoxItem Content="当前"/><ComboBoxItem Content="轮转"/>
    </ComboBox>
    <ComboBox x:Name="Level" Grid.Column="1" SelectedIndex="0" HorizontalAlignment="Stretch" AutomationProperties.Name="级别" SelectionChanged="SelectLevel">
-    <x:String>全部级别</x:String><x:String>INFO</x:String><x:String>WARN</x:String><x:String>ERROR</x:String>
+    <ComboBoxItem Content="全部级别"/><x:String>INFO</x:String><x:String>WARN</x:String><x:String>ERROR</x:String>
    </ComboBox>
    <TextBox Grid.Column="2" x:Name="Day" PlaceholderText="日期 UTC" AutomationProperties.Name="日期前缀" TextChanged="QueryChanged"/>
    <TextBox Grid.Column="3" x:Name="Build" PlaceholderText="版本" AutomationProperties.Name="版本" TextChanged="QueryChanged"/>
@@ -25,7 +25,7 @@
   </ListView>
   <TextBlock x:Name="Feedback" Style="{StaticResource Subtle}" AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="LogStatus"/>
   <StackPanel Orientation="Horizontal" Spacing="6">
-   <Button Content="复制选中" Click="CopySelection"/><Button Content="复制筛选结果" AutomationProperties.AutomationId="CopyResults" Click="CopyAll"/><Button Content="脱敏导出…" Click="Export"/>
+   <Button Content="复制选中" AutomationProperties.AutomationId="CopySelection" Click="CopySelection"/><Button Content="复制筛选结果" AutomationProperties.AutomationId="CopyResults" Click="CopyAll"/><Button Content="脱敏导出…" AutomationProperties.AutomationId="ExportRedacted" Click="Export"/>
   </StackPanel>
   <StackPanel Orientation="Horizontal" Spacing="6">
    <Button Content="打开原文件…" Click="OpenRaw"/><Button Content="打开目录…" Click="OpenDirectory"/>

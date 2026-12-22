@@ -215,11 +215,7 @@ namespace PetitPlanetFpsUnlocker
 
         internal bool Scan(out uint rva, out uint size, out string error)
         {
-            dll.Position = 0;
-            byte[] bytes = new byte[checked((int)dll.Length)];
-            if (FpsUnlockerEngine.ReadExact(dll, bytes, 0, bytes.Length) != bytes.Length)
-                throw new EndOfStreamException("未能完整读取已验签的 UnityPlayer.dll。");
-            if (!FpsUnlockerEngine.ResolveFpsRvaFromBytes(bytes, out rva, out size, out instructionRva, out error)) return false;
+            if (!FpsUnlockerEngine.ResolveFpsRvaFromStream(dll, out rva, out size, out instructionRva, out error)) return false;
             displacement = checked((int)((long)rva - instructionRva - 6));
             return true;
         }

@@ -1,8 +1,9 @@
-﻿param(
+param(
     [string]$OutputPath = ""
 )
 
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/version.ps1"
 
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path $csc)) {
@@ -14,7 +15,7 @@ $srcDir = Join-Path $repoRoot 'src'
 $distDir = Join-Path $repoRoot 'dist'
 
 if ([string]::IsNullOrWhiteSpace($OutputPath)) {
-    $OutputPath = Join-Path $distDir 'PetitPlanetFpsUnlocker.exe'
+    $OutputPath = Join-Path $distDir 'PetitPlanetFpsUnlocker-Lite.exe'
 }
 
 $outputDir = Split-Path -Parent $OutputPath
@@ -36,6 +37,7 @@ if (-not [string]::IsNullOrWhiteSpace($outputDir) -and -not (Test-Path $outputDi
     /reference:System.Drawing.dll `
     /reference:System.Windows.Forms.dll `
     (Join-Path $srcDir 'AssemblyInfo.cs') `
+    (Join-Path $srcDir 'Localization.cs') `
     (Join-Path $srcDir 'DiagLogger.cs') `
     (Join-Path $srcDir 'Program.cs') `
     (Join-Path $srcDir 'SessionCommands.cs') `
@@ -60,8 +62,8 @@ if ($LASTEXITCODE -ne 0) {
 Write-Host "编译成功: $OutputPath" -ForegroundColor Green
 
 $binary = Get-Item -LiteralPath $OutputPath
-if (!$binary.Length -or $binary.VersionInfo.ProductVersion -cne '1.0.3' -or
-    $binary.VersionInfo.FileVersion -cne '1.0.3.0' -or
-    [Reflection.AssemblyName]::GetAssemblyName($binary.FullName).Version.ToString() -cne '1.0.3.0') {
+if (!$binary.Length -or $binary.VersionInfo.ProductVersion -cne $displayVersion -or
+    $binary.VersionInfo.FileVersion -cne $fileVersion -or
+    [Reflection.AssemblyName]::GetAssemblyName($binary.FullName).Version.ToString() -cne $fileVersion) {
     throw 'Unexpected assembly metadata'
 }

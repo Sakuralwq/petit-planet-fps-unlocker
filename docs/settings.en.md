@@ -21,3 +21,11 @@ Both editions share %LOCALAPPDATA%\PetitPlanetFpsUnlocker\config.ini. A valid v1
 
 - Both editions stage changes beside the shared file and recheck its revision before replacement. If the file changed or replacement fails, Lite lets you keep editing or export a draft in the settings dialog. In the WinUI 3 interface, you can save a draft on exit.
 - **System Tray Support**: Automatically minimizes to the system tray on launch or window close, with a right-click menu for quick FPS switching or exiting.
+
+## 1.0.4
+
+MainLanguage and LiteLanguage are independent. Empty follows the system. The game path and integer FPS target remain shared. Background FPS options under Frame rate, and options under Display and Automation in the main app save on selection or numeric confirmation. When settings change externally, reopen the tool and reconcile edits before retrying. A display warning can coexist with an active FPS session.
+
+Back up %LOCALAPPDATA%\PetitPlanetFpsUnlocker before troubleshooting. If display-recovery.dat is pending, exit the previous game normally, reconnect the original monitor and reopen the tool. Preserve any deliberate desktop changes. Keep an unreadable record for diagnostics. Export redacted logs to a new filename and review the result before sharing.
+
+The main edition's experimental Game HUD stores only hotkey preferences in a separate `%LOCALAPPDATA%\PetitPlanetFpsUnlocker\hud.ini` (`HudHotkeyVk` / `HudHotkeyMods`; hidden intent is never persisted). Lite never reads or writes this file.

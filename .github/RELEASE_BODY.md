@@ -1,25 +1,38 @@
-## v1.0.3 · 选择一个版本下载
+**v1.0.4 · 2026-12-22**
 
-只想快速调帧率，下载 **[Lite x64 EXE](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.3/PetitPlanetFpsUnlocker-v1.0.3-Lite-x64.exe)** 直接运行。需要分类设置和日志查看器，下载 **[标准版 x64 ZIP](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.3/PetitPlanetFpsUnlocker-v1.0.3-x64.zip)**，完整解压后运行 `PetitPlanetFpsUnlocker.exe`。两版共用设置，切换前请从托盘退出。
+## 简体中文
 
-## 本次更新
+任选一个下载，切换前请先从托盘退出。主版新增可编辑帧率预设、设置自动保存和实验性游戏界面隐藏功能。手动启用该功能会向游戏进程加载实验性 DLL。Lite 不包含游戏界面隐藏功能。
 
-- 采用 WinUI 3 界面，提供分类导航、帧率预设、诊断日志筛选和脱敏导出。Lite 保留 WinForms 单文件形式。
-- 两版共享 1–1000 FPS 设置和配置冲突保护。修复 Lite 非法输入回滚和设置保存失败时的编辑保留，支持另存草稿。
-- 改进窄窗布局、方向键焦点、标题栏主题和会话结束时的草稿恢复。按调用者权限运行。
+- **[Setup · x64](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.4/PetitPlanetFpsUnlocker-v1.0.4-Setup-x64.exe)** 为当前用户安装主版。
+- **[下载 Lite · 单文件 EXE](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.4/PetitPlanetFpsUnlocker-v1.0.4-Lite-x64.exe)**　只想调帧率，选这个就够了。下载后直接打开。
+- **[下载标准版 · ZIP](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.4/PetitPlanetFpsUnlocker-v1.0.4-x64.zip)**　想按类别调整设置、查看日志，选这个。完整解压后运行 `PetitPlanetFpsUnlocker.exe`。
 
-## 运行环境与迁移
+下载后请核对 [SHA256SUMS.txt](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.4/SHA256SUMS.txt) · [Setup / 安装说明](https://github.com/Sakuralwq/petit-planet-fps-unlocker/blob/v1.0.4/docs/setup.md)
 
-标准版需要 Windows 10 build 19041+ x64、[.NET 10 Desktop Runtime x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) 和 [Windows App Runtime x64](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/downloads)（验证版本 2.7.2，最低补丁未确定）。Lite 需要 Windows x64 和 [.NET Framework 4.8](https://dotnet.microsoft.com/en-us/download/dotnet-framework/net48)。缺少依赖时可能无法打开窗口。
+## English
 
-运行前可用 PowerShell 的 `Get-FileHash -Algorithm SHA256 文件名` 核对摘要。默认普通启动。错误 5 表示访问被拒，原因可能是权限或系统保护。740 表示操作需要提升权限。请先停止并核对来源和权限，仅确认可信且确有需要时手动选择以管理员身份运行。工具不会自动提升，管理员权限也不保证解决拒绝问题。
+Choose one download. Exit the running tool before switching editions. This release adds editable presets, automatic saving and experimental HUD controls to the main app. Enabling HUD controls loads an experimental DLL into the game process. Lite does not include HUD controls.
 
-首次启动前，可把 v1.0.2 的 config.ini 复制到新版 EXE 旁。没有共享配置时会导入有效设置，原文件保留。
+- **[Setup · x64](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.4/PetitPlanetFpsUnlocker-v1.0.4-Setup-x64.exe)** Install for the current user.
+- **[Lite · single EXE](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.4/PetitPlanetFpsUnlocker-v1.0.4-Lite-x64.exe)** — For quick FPS changes. Open the downloaded file directly.
+- **[Standard · ZIP](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.4/PetitPlanetFpsUnlocker-v1.0.4-x64.zip)** — For grouped settings and a built-in log viewer. Extract the entire archive and run `PetitPlanetFpsUnlocker.exe`.
 
-## 已知限制
+Verify downloads with [SHA256SUMS.txt](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.4/SHA256SUMS.txt) · [Setup / 安装说明](https://github.com/Sakuralwq/petit-planet-fps-unlocker/blob/v1.0.4/docs/setup.en.md)
 
-Issue #1 的跨场景监控、长期资源趋势及不同权限组合仍需验证。未确认错误 0100 的官方多实例支持。
+### 兼容性与运行环境 · Compatibility & Requirements
 
-[使用指南与配置迁移](https://github.com/Sakuralwq/petit-planet-fps-unlocker/blob/v1.0.3/docs/settings.md) · [常见问题](https://github.com/Sakuralwq/petit-planet-fps-unlocker/blob/v1.0.3/docs/faq.md)
+| 版本 · Edition | 运行环境 · Requirements |
+| --- | --- |
+| Setup / ZIP | Windows 10 build 19041+ x64 · [.NET 10 Runtime x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) · [Windows App Runtime x64](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/downloads) |
+| Lite | Windows x64 · [.NET Framework 4.8](https://dotnet.microsoft.com/en-us/download/dotnet-framework/net48) |
 
-请使用[SHA256SUMS.txt](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.3/SHA256SUMS.txt) 核对下载文件。第三方工具可能触发游戏风控，请自行评估风险。
+Windows App Runtime 验证版本为 2.7.2，最低补丁版本未确定。Tested with 2.7.2. The minimum patch version is unknown.
+
+[配置迁移 · Migration](https://github.com/Sakuralwq/petit-planet-fps-unlocker/blob/v1.0.4/docs/settings.md) · [常见问题 · FAQ](https://github.com/Sakuralwq/petit-planet-fps-unlocker/blob/v1.0.4/docs/faq.md)
+
+[Settings](https://github.com/Sakuralwq/petit-planet-fps-unlocker/blob/v1.0.4/docs/settings.en.md) · [FAQ](https://github.com/Sakuralwq/petit-planet-fps-unlocker/blob/v1.0.4/docs/faq.en.md)
+
+安装器异常恢复流程尚未完成实机验收。第三方工具可能触发游戏风控，请自行评估风险。
+
+Installer recovery scenarios have not been fully tested on Windows. Third-party tools may trigger game enforcement measures.
