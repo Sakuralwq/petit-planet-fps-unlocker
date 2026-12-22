@@ -11,7 +11,7 @@
 - **FPS control** · Set a 1–1000 FPS cap, adjust it live and attach to a running game manually or automatically.
 - **Background FPS** · Lower the cap when the game is minimized, hidden or fully covered. Restore it when the game becomes visible again.
 - **Display and window** · Choose windowed or borderless mode, request exclusive fullscreen at launch, select a monitor, position and resize the window, and set a custom resolution.
-- **Hide the HUD** · Standard lets you hide or restore the main game UI with a hotkey. Enabling this experimental feature loads a DLL into the game process.
+- **UI visibility** · In Standard, press a hotkey to hide or restore the main game UI.
 
 ## How to use
 
@@ -21,10 +21,15 @@
 
 **Still at 60 FPS?** Check VSync under **Settings → Graphics** in the game. The tool sets an upper limit. Actual FPS also depends on your hardware and graphics settings. [More troubleshooting](docs/faq.en.md)
 
-> This project is for learning and technical discussion only. Use it at your own risk.
+### 兼容性与运行环境 · Compatibility & Requirements
+
+| 版本 · Edition | 运行环境 · Requirements |
+|---|---|
+| Lite | Windows x64 · [.NET Framework 4.8](https://dotnet.microsoft.com/en-us/download/dotnet-framework/net48) |
+| 标准版 · Standard (WinUI 3) | Windows 10 build 19041+ x64 · [.NET 10 Runtime x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) · [Windows App Runtime x64](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/downloads) (2.7.2 tested) |
 
 ## Learn more
 
-[All guides](docs/README.en.md) · [Migration, settings and logs](docs/settings.en.md) · [How it works and file checks](docs/technical.en.md) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/Sakuralwq/petit-planet-fps-unlocker/issues)
+[All guides](docs/README.en.md) · [Migration, settings and logs](docs/settings.en.md) · [How it works and file checks](docs/technical.en.md) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/Sakuralwq/petit-planet-fps-unlocker/issues) · [MIT license](LICENSE)
 
-This tool changes the frame rate parameter in the running game without modifying game files. Using third-party tools in online games may trigger enforcement measures. Use at your own risk. [MIT license](LICENSE)
+> This project is for learning and technical discussion only. Use it at your own risk.

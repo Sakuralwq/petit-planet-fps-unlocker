@@ -11,7 +11,7 @@
 - **帧率解锁** · 支持 1–1000 FPS 实时调节，可手动或自动接管已运行的游戏。
 - **后台降帧** · 游戏最小化、隐藏或完全遮挡时自动降低帧率，重新可见时恢复。
 - **显示与窗口** · 支持窗口、无边框模式及启动时请求独占全屏，可指定显示器、窗口位置和尺寸，并自定义分辨率。
-- **游戏界面隐藏** · 标准版支持通过快捷键隐藏或恢复游戏主界面 UI，属于实验性功能，启用后会向游戏进程加载 DLL。
+- **UI隐藏** · 标准版支持通过快捷键一键隐藏或恢复游戏主界面 UI
 
 ## 怎么用
 
@@ -21,10 +21,15 @@
 
 **还是只有 60 帧？** 先在游戏的「设置 → 图像」中检查垂直同步。工具设置的是帧率上限，实际帧率还取决于硬件和画质。[更多常见问题](docs/faq.md)
 
-> 本项目仅供学习与技术交流使用，请自行评估风险。
+### 兼容性与运行环境 · Compatibility & Requirements
+
+| 版本 · Edition | 运行环境 · Requirements |
+|---|---|
+| Lite | Windows x64 · [.NET Framework 4.8](https://dotnet.microsoft.com/en-us/download/dotnet-framework/net48) |
+| 标准版 · Standard (WinUI 3) | Windows 10 build 19041+ x64 · [.NET 10 Runtime x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) · [Windows App Runtime x64](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/downloads) (2.7.2 tested) |
 
 ## 进一步了解
 
-[文档目录](docs/README.md) · [从旧版迁移设置与查看日志](docs/settings.md) · [工作原理与文件校验](docs/technical.md) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/Sakuralwq/petit-planet-fps-unlocker/issues)
+[文档目录](docs/README.md) · [从旧版迁移设置与查看日志](docs/settings.md) · [工作原理与文件校验](docs/technical.md) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/Sakuralwq/petit-planet-fps-unlocker/issues) · [MIT 许可](LICENSE)
 
-本工具在运行时修改游戏进程中的帧率参数，不改写游戏文件。联网游戏使用第三方工具可能触发风控，请自行评估风险。[MIT 许可](LICENSE)
+> 本项目仅供学习与技术交流使用，请自行评估风险。
