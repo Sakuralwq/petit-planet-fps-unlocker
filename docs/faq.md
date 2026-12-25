@@ -48,4 +48,3 @@
 
 - v1.0.2 的多屏、独占全屏，以及 [Issue #1](https://github.com/Sakuralwq/petit-planet-fps-unlocker/issues/1) 中约 85 秒后的中断与跨场景监控仍待验证。
 - 长期资源占用、不同权限组合和官方多实例支持（错误 0100）仍待确认。
-- v1.0.4 安装器异常恢复的验收状态见[安装说明](setup.md#recovery)。
