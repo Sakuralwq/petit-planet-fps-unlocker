@@ -48,4 +48,3 @@ Retry monitoring to revalidate the original game process using its existing hand
 
 - Multi-monitor setups and exclusive fullscreen in v1.0.2 still need verification. [Issue #1](https://github.com/Sakuralwq/petit-planet-fps-unlocker/issues/1) tracks the interruption after about 85 seconds and monitoring across scenes.
 - Long-term resource usage, permission combinations and official multi-instance support (error 0100) remain unverified.
-- See the [setup guide](setup.en.md#recovery) for the v1.0.4 installer recovery status.
