@@ -37,6 +37,6 @@ Windows App Runtime 验证版本为 2.7.2，最低补丁版本未确定。Tested
 
 [Settings](https://github.com/Sakuralwq/petit-planet-fps-unlocker/blob/v1.0.4/docs/settings.en.md) · [FAQ](https://github.com/Sakuralwq/petit-planet-fps-unlocker/blob/v1.0.4/docs/faq.en.md)
 
-安装器异常恢复流程尚未完成实机验收。第三方工具可能触发游戏风控，请自行评估风险。
+第三方工具可能触发游戏风控，请自行评估风险。
 
-Installer recovery scenarios have not been fully tested on Windows. Third-party tools may trigger game enforcement measures.
+Third-party tools may trigger game enforcement measures.
