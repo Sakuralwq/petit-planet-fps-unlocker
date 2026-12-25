@@ -6,5 +6,5 @@ https://dotnet.microsoft.com/en-us/download/dotnet/10.0
 https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/downloads
 也可使用 Lite 单文件（Windows x64，.NET Framework 4.8）。
 https://dotnet.microsoft.com/en-us/download/dotnet-framework/net48
-安装器异常恢复流程尚未完成实机验收。正常卸载请先退出托盘实例，再通过 Windows「已安装的应用」卸载。若原安装目录被手动移走或删除导致旧记录残留，交互运行 Setup，如提示「重新安装」，请确认后重选安全空目录，无需手改注册表；请勿覆盖非空或安装不完整的旧目录。
+正常卸载请先退出托盘实例，再通过 Windows「已安装的应用」卸载。若原安装目录被手动移走或删除导致旧记录残留，交互运行 Setup，如提示「重新安装」，请确认后重选安全空目录，无需手改注册表；请勿覆盖非空或安装不完整的旧目录。
 默认普通启动。遇到拒绝先停止，核对来源和权限。仅确认可信且确有需要时手动选择以管理员身份运行。
