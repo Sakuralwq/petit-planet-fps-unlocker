@@ -5,13 +5,17 @@
 ## [1.0.4](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/tag/v1.0.4) - 2026-12-22
 
 - 新增主版安装包，保留便携 ZIP 和 Lite 单文件。
-- 两版提供 60、90、120、240、360、480 FPS 预设和精确输入。主版支持编辑预设、多语言、设置自动保存及实验性游戏界面隐藏。
+- 两版提供 60、90、120、240、360、480 FPS 六档固定预设和 1–1000 FPS 精确输入。
+- 标准版支持多语言和设置自动保存。
+- 实验性游戏界面隐藏（HUD）：仅标准版支持，可通过快捷键隐藏或恢复游戏主界面。手动启用时会向游戏进程加载实验性 DLL。
 - 安装器异常恢复流程尚未完成实机验收。
 
 **English**
 
 - Choose a per-user installer, portable ZIP or standalone Lite executable. Both editions support exact FPS input and six presets.
-- Standard adds editable presets, language selection, automatic saving and experimental HUD visibility controls. Installer recovery scenarios have not been fully tested on Windows.
+- Standard adds language selection and automatic saving.
+- Experimental HUD visibility (Standard only): use a hotkey to hide or restore the main game UI. Manually enabling this feature loads an experimental DLL into the game process.
+- Installer recovery scenarios have not been fully tested on Windows.
 
 ## [1.0.3] - 2026-12-18
 
