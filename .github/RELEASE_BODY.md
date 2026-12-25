@@ -2,7 +2,9 @@
 
 ## 简体中文
 
-任选一个下载，切换前请先从托盘退出。主版新增可编辑帧率预设、设置自动保存和实验性游戏界面隐藏功能。手动启用该功能会向游戏进程加载实验性 DLL。Lite 不包含游戏界面隐藏功能。
+任选一个下载，切换前请先从托盘退出。两版提供六档固定帧率预设及 1–1000 FPS 精确输入。标准版支持多语言和设置自动保存。
+
+- **实验性游戏界面隐藏（HUD）**：仅标准版支持，通过快捷键隐藏或恢复游戏主界面。手动启用时会向游戏进程加载实验性 DLL。
 
 - **[Setup · x64](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.4/PetitPlanetFpsUnlocker-v1.0.4-Setup-x64.exe)** 为当前用户安装主版。
 - **[下载 Lite · 单文件 EXE](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.4/PetitPlanetFpsUnlocker-v1.0.4-Lite-x64.exe)**　只想调帧率，选这个就够了。下载后直接打开。
@@ -12,7 +14,9 @@
 
 ## English
 
-Choose one download. Exit the running tool before switching editions. This release adds editable presets, automatic saving and experimental HUD controls to the main app. Enabling HUD controls loads an experimental DLL into the game process. Lite does not include HUD controls.
+Choose one download. Exit the running tool before switching editions. Both editions provide six fixed FPS presets and exact input from 1 to 1000 FPS. Standard supports language selection and automatic saving.
+
+- **Experimental HUD visibility** (Standard only): use a hotkey to hide or restore the main game UI. Manually enabling this feature loads an experimental DLL into the game process.
 
 - **[Setup · x64](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.4/PetitPlanetFpsUnlocker-v1.0.4-Setup-x64.exe)** Install for the current user.
 - **[Lite · single EXE](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.4/PetitPlanetFpsUnlocker-v1.0.4-Lite-x64.exe)** — For quick FPS changes. Open the downloaded file directly.
