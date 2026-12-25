@@ -23,7 +23,7 @@ Open `%LOCALAPPDATA%\PetitPlanetFpsUnlocker` in File Explorer. To back up your s
 
 ## Adjust FPS
 
-The default v1.0.4 presets are 60, 90, 120, 240, 360 and 480 FPS. Standard lets you edit presets. While playing, switch via the tray or enter an integer from 1 to 1000. Press Enter or leave the field to confirm. Esc restores the last valid value. Each arrow changes the cap by 1 FPS. The displayed value is the cap.
+The six fixed v1.0.4 presets are 60, 90, 120, 240, 360 and 480 FPS. While playing, switch via the tray or enter an integer from 1 to 1000. Press Enter or leave the field to confirm. Esc restores the last valid value. Each arrow changes the cap by 1 FPS. The displayed value is the cap.
 
 <a id="save"></a>
 
