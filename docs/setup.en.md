@@ -49,7 +49,7 @@ Compare the full `Hash` with the entry for that filename in `SHA256SUMS.txt`. Ru
 ## What if the installation folder is missing?
 
 > [!WARNING]
-> Recovery scenarios for v1.0.4 have not been fully tested on Windows. Back up existing files and [personal settings](settings.en.md) first.
+> Back up existing files and [personal settings](settings.en.md) first.
 
 - **Missing or empty folder** · If Windows still lists the app, run Setup interactively. If prompted, select Reinstall and choose the original location or a safe empty folder on a fixed drive. Silent setup stops and logs the reason.
 - **Remaining files, offline drive or restricted access** · Reconnect the drive, check permissions or restore the original folder before uninstalling normally. Preserve files and registration data if the directory contains links or the installation is incomplete.
