@@ -32,12 +32,70 @@ namespace PetitPlanetFpsUnlocker
         }
 
         internal enum Tick { None, TrackExit, Visibility, Discover }
-        internal static Tick NextTick(EngineState state, bool auto, bool paused, bool blocked)
+        internal static Tick NextTick(EngineState state, bool auto, bool paused, bool blocked) =>
+            NextTick(state, auto, paused, blocked, false, false);
+
+        internal static Tick NextTick(EngineState state, bool auto, bool paused, bool blocked,
+            bool multiInstance, bool hasTrackedErrors, bool trackVisibility = true)
         {
-            if (state == EngineState.MonitoringError) return Tick.TrackExit;
-            if (state == EngineState.Monitoring) return Tick.Visibility;
+            if (state == EngineState.Monitoring)
+            {
+                if (trackVisibility) return Tick.Visibility;
+                return hasTrackedErrors ? Tick.TrackExit : Tick.None;
+            }
+            if (state == EngineState.MonitoringError || hasTrackedErrors) return Tick.TrackExit;
+            if (multiInstance) return Tick.None;
             return auto && !paused && !blocked ? Tick.Discover : Tick.None;
         }
+
+        // Only Home ("Seen") and Rate ("RateVisibility") display live game visibility, and Rust only
+        // tracks visibility when the session enabled background FPS limiting.
+        internal static bool ShouldTrackVisibility(bool demoP201, bool windowHidden, string pageKey, int sessionBackground) =>
+            demoP201 || (!windowHidden && (pageKey == "Home" || pageKey == "Rate") && sessionBackground > 0);
+
+        internal enum HudPollAction { Stop, PauseForVisibility, Poll }
+
+        // Keep Initializing active even when hidden/off-page so pending hotkeys flush;
+        // once Connected, pause 2s pipe polling while hidden or off PageGame, and stop on disconnect/error.
+        internal static HudPollAction ComputeHudPollAction(bool connected, bool initializing, bool windowHidden, string pageKey)
+        {
+            if (initializing) return HudPollAction.Poll;
+            if (!connected) return HudPollAction.Stop;
+            return windowHidden || pageKey != "Game" ? HudPollAction.PauseForVisibility : HudPollAction.Poll;
+        }
+
+        internal static int ComputeVisibleMultiRowCount(int configured, int lastOccupiedIndex)
+        {
+            int clamped = Math.Clamp(configured, 1, 10);
+            int occupiedCount = lastOccupiedIndex >= 0 ? lastOccupiedIndex + 1 : 0;
+            return Math.Min(10, Math.Max(clamped, occupiedCount));
+        }
+
+        internal static bool CanEditSessionInputs(bool primaryCanEdit, bool multiInstance,
+            bool anyOccupied, bool stopping, bool pending) =>
+            primaryCanEdit && !(multiInstance && anyOccupied) && !stopping && !pending;
+
+        internal static bool ShouldShowRetryLaunch(bool multiInstance, bool primaryFailed, bool primaryCanLaunch) =>
+            !multiInstance && primaryFailed && primaryCanLaunch;
+
+        internal static bool ShouldAutoQuit(EngineState state, bool closeAfterExit,
+            bool anyOccupied, bool busy, bool stopping, bool pending) =>
+            state == EngineState.GameExited && closeAfterExit && !anyOccupied && !busy && !stopping && !pending;
+
+        internal static bool ShouldDeferAutoQuitDuringStop(EngineState state, bool closeAfterExit,
+            bool stopping, bool pending, bool closing) =>
+            state == EngineState.GameExited && closeAfterExit && stopping && !pending && !closing;
+
+        internal static bool ShouldCompleteDeferredStopAutoQuit(bool deferred, bool closeSucceeded,
+            bool anyOccupied, bool busy, bool stopping, bool pending, bool closing, bool hasAutoCloseExit) =>
+            deferred && closeSucceeded && !anyOccupied && !busy && !stopping && !pending && !closing && hasAutoCloseExit;
+
+        internal static bool CanRunDeferredQuit(bool inQuit, bool pendingQuit,
+            bool busy, bool stopping, bool pending, Func<bool> anyOccupied) =>
+            !inQuit && pendingQuit && !busy && !stopping && !pending && !(anyOccupied?.Invoke() ?? false);
+
+        internal static bool ShouldKeepMultiInputError(EngineState state, long currentGeneration, long errorGeneration) =>
+            (state == EngineState.Monitoring || state == EngineState.Initializing) && currentGeneration == errorGeneration;
 
         internal sealed class VisibilityTracker
         {
@@ -357,7 +415,10 @@ namespace PetitPlanetFpsUnlocker
                 if (!hasGroup) continue;
                 AppConfig merged;
                 string err;
-                if (TryBuildCandidate(g, target, out merged, out err))
+                bool ok = TryBuildCandidate(g, target, out merged, out err);
+                using (merged)
+                {
+                if (ok)
                 {
                     if (g == RetryTarget.Display)
                     {
@@ -392,6 +453,7 @@ namespace PetitPlanetFpsUnlocker
                 else
                 {
                     errors.Add(string.IsNullOrEmpty(err) ? "设置超出允许范围。" : err);
+                }
                 }
             }
             invalidSummary = errors.Count == 0 ? null : string.Join("\n", errors.ToArray());
@@ -554,7 +616,7 @@ namespace PetitPlanetFpsUnlocker
                 }
                 else
                 {
-                    var candidate = draft.Snapshot();
+                    using var candidate = draft.Snapshot();
                     var validator = validateDisplay ?? SessionCommands.ApplyOptions;
                     string dispErr = validator(
                         candidate,
@@ -590,7 +652,7 @@ namespace PetitPlanetFpsUnlocker
         }
     }
 
-    internal sealed class SessionView
+    internal struct SessionView
     {
         internal string Title, Limit, Pid, Visibility, Background;
         internal WindowVisibility VisibilityState;

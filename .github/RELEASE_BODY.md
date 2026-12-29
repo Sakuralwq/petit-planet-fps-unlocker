@@ -1,42 +1,18 @@
-**v1.0.4 · 2026-12-22**
+[标准版 x64 Setup](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.1.0/PetitPlanetFpsUnlocker-v1.1.0-Setup-x64.exe) · [Lite x64 EXE](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.1.0/PetitPlanetFpsUnlocker-v1.1.0-Lite-x64.exe) · [标准版 x64 ZIP](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.1.0/PetitPlanetFpsUnlocker-v1.1.0-x64.zip)
 
-## 简体中文
+## 中文
 
-任选一个下载，切换前请先从托盘退出。两版提供六档固定帧率预设及 1–1000 FPS 精确输入。标准版支持多语言和设置自动保存。
-
-- **实验性游戏界面隐藏（HUD）**：仅标准版支持，通过快捷键隐藏或恢复游戏主界面。手动启用时会向游戏进程加载实验性 DLL。
-
-- **[Setup · x64](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.4/PetitPlanetFpsUnlocker-v1.0.4-Setup-x64.exe)** 为当前用户安装主版。
-- **[下载 Lite · 单文件 EXE](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.4/PetitPlanetFpsUnlocker-v1.0.4-Lite-x64.exe)**　只想调帧率，选这个就够了。下载后直接打开。
-- **[下载标准版 · ZIP](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.4/PetitPlanetFpsUnlocker-v1.0.4-x64.zip)**　想按类别调整设置、查看日志，选这个。完整解压后运行 `PetitPlanetFpsUnlocker.exe`。
-
-下载后请核对 [SHA256SUMS.txt](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.4/SHA256SUMS.txt) · [Setup / 安装说明](https://github.com/Sakuralwq/petit-planet-fps-unlocker/blob/v1.0.4/docs/setup.md)
+- **帧率控制** · 两版改用 Rust 核心，Lite 改为原生 Win32 单文件，无需安装 .NET。
+- **多账号多开** · 标准版支持使用不同账号启动 1–10 个客户端，可分别调整帧率或关闭。
+- **游戏界面隐藏** · 多开时仅控制主实例。标准版启用多开或游戏界面隐藏后会向游戏进程加载 DLL。Lite 不提供这两项功能。
 
 ## English
 
-Choose one download. Exit the running tool before switching editions. Both editions provide six fixed FPS presets and exact input from 1 to 1000 FPS. Standard supports language selection and automatic saving.
+- **FPS control** · Both editions use a Rust core. Lite is now a native Win32 executable and no longer requires .NET.
+- **Multiple accounts** · Standard can launch 1–10 clients with different accounts. You can adjust the FPS cap or close each client separately.
+- **HUD controls** · Only the primary client is affected. Enabling multi-account launching or HUD controls in Standard loads a DLL into the game process. Lite omits both features.
 
-- **Experimental HUD visibility** (Standard only): use a hotkey to hide or restore the main game UI. Manually enabling this feature loads an experimental DLL into the game process.
+> 第三方工具可能触发游戏风控，请自行评估风险。  
+> Third-party tools may trigger game protection systems. Use at your own risk.
 
-- **[Setup · x64](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.4/PetitPlanetFpsUnlocker-v1.0.4-Setup-x64.exe)** Install for the current user.
-- **[Lite · single EXE](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.4/PetitPlanetFpsUnlocker-v1.0.4-Lite-x64.exe)** — For quick FPS changes. Open the downloaded file directly.
-- **[Standard · ZIP](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.4/PetitPlanetFpsUnlocker-v1.0.4-x64.zip)** — For grouped settings and a built-in log viewer. Extract the entire archive and run `PetitPlanetFpsUnlocker.exe`.
-
-Verify downloads with [SHA256SUMS.txt](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.4/SHA256SUMS.txt) · [Setup / 安装说明](https://github.com/Sakuralwq/petit-planet-fps-unlocker/blob/v1.0.4/docs/setup.en.md)
-
-### 兼容性与运行环境 · Compatibility & Requirements
-
-| 版本 · Edition | 运行环境 · Requirements |
-| --- | --- |
-| Setup / ZIP | Windows 10 build 19041+ x64 · [.NET 10 Runtime x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) · [Windows App Runtime x64](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/downloads) |
-| Lite | Windows x64 · [.NET Framework 4.8](https://dotnet.microsoft.com/en-us/download/dotnet-framework/net48) |
-
-Windows App Runtime 验证版本为 2.7.2，最低补丁版本未确定。Tested with 2.7.2. The minimum patch version is unknown.
-
-[配置迁移 · Migration](https://github.com/Sakuralwq/petit-planet-fps-unlocker/blob/v1.0.4/docs/settings.md) · [常见问题 · FAQ](https://github.com/Sakuralwq/petit-planet-fps-unlocker/blob/v1.0.4/docs/faq.md)
-
-[Settings](https://github.com/Sakuralwq/petit-planet-fps-unlocker/blob/v1.0.4/docs/settings.en.md) · [FAQ](https://github.com/Sakuralwq/petit-planet-fps-unlocker/blob/v1.0.4/docs/faq.en.md)
-
-第三方工具可能触发游戏风控，请自行评估风险。
-
-Third-party tools may trigger game enforcement measures.
+[配置迁移 · Migration](https://github.com/Sakuralwq/petit-planet-fps-unlocker/blob/main/docs/settings.md) · [常见问题 · FAQ](https://github.com/Sakuralwq/petit-planet-fps-unlocker/blob/main/docs/faq.md)

@@ -23,23 +23,27 @@
             <NavigationViewItem x:Name="NavPrefs" Tag="Prefs" Content="设置" AutomationProperties.AutomationId="NavPrefs" ToolTipService.ToolTip="设置"><NavigationViewItem.Icon><FontIcon Glyph="&#xE713;"/></NavigationViewItem.Icon></NavigationViewItem>
             </NavigationView.FooterMenuItems>
             <Grid RowDefinitions="Auto,*,Auto">
-                <StackPanel x:Name="PageHeader" Margin="20,10,20,0" Spacing="4">
-                    <Grid ColumnDefinitions="*,Auto">
-                        <TextBlock x:Name="PageTitle" Style="{StaticResource SubtitleTextBlockStyle}"/>
-                    <TextBlock Grid.Column="1" x:Name="Fixture" FontWeight="SemiBold" VerticalAlignment="Center"
-                        Foreground="{ThemeResource SystemFillColorCautionBrush}" Visibility="Collapsed"/>
-                    </Grid>
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <ProgressRing x:Name="Progress" Width="16" Height="16" IsActive="False" Visibility="Collapsed"/>
-                        <TextBlock x:Name="StateLine" FontWeight="SemiBold" AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="StateLine"/>
-                        <TextBlock MaxWidth="320" TextTrimming="CharacterEllipsis" x:Name="Hint" Style="{StaticResource Subtle}" VerticalAlignment="Center"/>
+                <local:ColumnPanel x:Name="HeaderHost" MaxColumnWidth="920" HorizontalAlignment="Stretch">
+                    <StackPanel x:Name="PageHeader" Margin="20,10,20,0" Spacing="4">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock x:Name="PageTitle" Style="{StaticResource SubtitleTextBlockStyle}"/>
+                        <TextBlock Grid.Column="1" x:Name="Fixture" FontWeight="SemiBold" VerticalAlignment="Center"
+                            Foreground="{ThemeResource SystemFillColorCautionBrush}" Visibility="Collapsed"/>
+                        </Grid>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <ProgressRing x:Name="Progress" Width="16" Height="16" IsActive="False" Visibility="Collapsed"/>
+                            <TextBlock x:Name="StateLine" FontWeight="SemiBold" AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="StateLine"/>
+                            <TextBlock MaxWidth="320" TextTrimming="CharacterEllipsis" x:Name="Hint" Style="{StaticResource Subtle}" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <InfoBar x:Name="Notice" IsOpen="False" AutomationProperties.AutomationId="Notice">
+                            <InfoBar.ActionButton><Button Content="查看详情" Click="ShowDetails" AutomationProperties.AutomationId="Details"/></InfoBar.ActionButton>
+                        </InfoBar>
                     </StackPanel>
-                    <InfoBar x:Name="Notice" IsOpen="False" AutomationProperties.AutomationId="Notice">
-                        <InfoBar.ActionButton><Button Content="查看详情" Click="ShowDetails" AutomationProperties.AutomationId="Details"/></InfoBar.ActionButton>
-                    </InfoBar>
-                </StackPanel>
+                </local:ColumnPanel>
                     <ScrollViewer Grid.Row="1" x:Name="Body" AutomationProperties.AutomationId="Body" HorizontalScrollMode="Disabled"
-                        HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" VerticalScrollBarVisibility="Auto"/>
+                        HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" VerticalScrollBarVisibility="Auto">
+                        <local:ColumnPanel x:Name="BodyHost" MaxColumnWidth="920" HorizontalAlignment="Stretch"/>
+                    </ScrollViewer>
                     <Border Grid.Row="2" Background="{ThemeResource LayerFillColorDefaultBrush}" BorderThickness="0,1,0,0" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" Padding="16,10">
                         <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="10">
                             <TextBlock x:Name="Footnote" Style="{StaticResource Subtle}" VerticalAlignment="Center" MaxLines="2"/>
@@ -51,7 +55,7 @@
             </Grid>
         </NavigationView>
         <Grid x:Name="Pages" Visibility="Collapsed">
-                <StackPanel x:Name="PageHome" Spacing="12" Padding="20,12,20,18" MaxWidth="920">
+                <StackPanel x:Name="PageHome" Spacing="12" Padding="20,12,20,18">
                     <Border Style="{StaticResource Surface}">
                         <Grid ColumnDefinitions="*,Auto">
                             <StackPanel Spacing="4">
@@ -81,7 +85,7 @@
                     </Border>
                     <TextBlock Text="如帧率受限，可检查游戏内的垂直同步设置。" Style="{StaticResource Subtle}"/>
                 </StackPanel>
-                <StackPanel x:Name="PageRate" Spacing="12" Padding="20,12,20,18" MaxWidth="920">
+                <StackPanel x:Name="PageRate" Spacing="12" Padding="20,12,20,18">
                     <Border x:Name="TargetCard" Style="{StaticResource Surface}">
                         <StackPanel Spacing="8">
                             <Grid ColumnDefinitions="*,192" ColumnSpacing="8">
@@ -139,7 +143,7 @@
                         </StackPanel>
                     </Border>
                 </StackPanel>
-                <StackPanel x:Name="PageGame" Spacing="12" Padding="20,12,20,18" MaxWidth="920">
+                <StackPanel x:Name="PageGame" Spacing="12" Padding="20,12,20,18">
                     <Border Style="{StaticResource Surface}" Padding="16,12">
                         <StackPanel Spacing="8">
                             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
@@ -157,10 +161,30 @@
                     <TextBox x:Name="args" Header="启动参数（可选）" AutomationProperties.AutomationId="Arguments"/>
                     <TextBlock x:Name="EngineInfo" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
                     <TextBlock Text="此处为路径预览。启动及接管时会重新验证文件与会话身份，独占全屏不支持接管。" Style="{StaticResource Subtle}"/>
-                    <Expander x:Name="HudExpander" Header="游戏界面（实验性）" IsExpanded="False"
-                        AutomationProperties.AutomationId="HudExpander" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
-                        <StackPanel Spacing="10">
-                            <TextBlock Text="显式启用后会向当前受管游戏进程加载实验组件 PetitPlanetHudAgent.dll，仅修改运行时主 HUD 透明度，不改游戏文件，不碰无关进程。工具退出不会改变游戏当前显示状态，新游戏进程默认显示。分项开关与自动补位尚未通过实机验证，当前仅提供整组显隐；使用注入组件可能触发游戏协议风险，请自行评估。" Style="{StaticResource Subtle}" TextWrapping="Wrap"/>
+                    <Border x:Name="MultiCard" Style="{StaticResource Surface}" Padding="16,12" AutomationProperties.AutomationId="MultiCard">
+                        <StackPanel Spacing="8">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="多账号多开" Style="{StaticResource Heading}"/>
+                                    <TextBlock Text="使用不同账号启动多个客户端，可分别调整帧率或关闭。多开时不支持接管已运行的游戏。" Style="{StaticResource Subtle}" TextWrapping="Wrap"/>
+                                </StackPanel>
+                                <ToggleSwitch x:Name="MultiUnlock" Grid.Column="1" VerticalAlignment="Center"
+                                    AutomationProperties.Name="多账号多开" AutomationProperties.AutomationId="MultiUnlock"
+                                    OnContent="已开启" OffContent="已关闭" MinWidth="112"/>
+                            </Grid>
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <TextBlock Text="每次启动数量" VerticalAlignment="Center"/>
+                                <ComboBox x:Name="MultiCount" MinWidth="112" AutomationProperties.Name="每次启动数量" AutomationProperties.AutomationId="MultiCount"/>
+                            </StackPanel>
+                            <TextBlock x:Name="MultiStatusText" AutomationProperties.AutomationId="MultiStatusText" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap"/>
+                            <StackPanel x:Name="MultiRowsPanel" Spacing="6" AutomationProperties.AutomationId="MultiRowsPanel"/>
+                            <TextBlock Text="同一账号重复登录会被强制下线。使用第三方组件可能带来账号风险。" Style="{StaticResource Subtle}" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </Border>
+                    <Border x:Name="HudCard" Style="{StaticResource Surface}" Padding="16,12" AutomationProperties.AutomationId="HudCard">
+                        <StackPanel Spacing="8">
+                            <TextBlock Text="游戏界面" Style="{StaticResource Heading}"/>
+                            <TextBlock Text="隐藏或恢复主 HUD。快捷键仅在游戏前台生效，多开时仅控制主实例。" Style="{StaticResource Subtle}" TextWrapping="Wrap"/>
                             <TextBlock x:Name="HudStatusText" AutomationProperties.AutomationId="HudStatusText" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap"/>
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <Button x:Name="HudConnect" Content="连接并同步" AutomationProperties.AutomationId="HudConnect" Click="HudConnectClick"/>
@@ -171,7 +195,7 @@
                                 <TextBox x:Name="HudHotkeyBox" Header="前台快捷键" IsReadOnly="True"
                                     AutomationProperties.AutomationId="HudHotkeyBox"
                                     AutomationProperties.Name="主 HUD 前台快捷键"
-                                    AutomationProperties.HelpText="聚焦后按新快捷键修改，仅游戏前台生效"
+                                    AutomationProperties.HelpText="聚焦输入框后按新快捷键即可修改。"
                                     PreviewKeyDown="HudHotkeyKeyDown"/>
                                 <Button Grid.Column="1" x:Name="HudHotkeyClear" Content="清除" VerticalAlignment="Bottom"
                                     AutomationProperties.AutomationId="HudHotkeyClear" Click="HudHotkeyClearClick"/>
@@ -180,10 +204,11 @@
                             </Grid>
                             <TextBlock x:Name="HudHotkeyStatus" AutomationProperties.AutomationId="HudHotkeyStatus"
                                 AutomationProperties.LiveSetting="Polite" Style="{StaticResource Subtle}" TextWrapping="Wrap"/>
+                            <TextBlock Text="启用时会加载第三方组件，可能带来账号风险。" Style="{StaticResource Subtle}" TextWrapping="Wrap"/>
                         </StackPanel>
-                    </Expander>
+                    </Border>
                 </StackPanel>
-                <StackPanel x:Name="PageDisplay" Spacing="12" Padding="20,12,20,18" MaxWidth="920">
+                <StackPanel x:Name="PageDisplay" Spacing="12" Padding="20,12,20,18">
                     <TextBlock Text="设置将在下次启动或接管时应用。" Style="{StaticResource Subtle}"/>
                     <TextBlock Text="显示器与窗口" Style="{StaticResource Heading}"/>
                     <ComboBox x:Name="Screen" Header="目标显示器" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="Monitor"/>
@@ -206,7 +231,7 @@
                     <CheckBox x:Name="Desktop" Content="临时切换系统显示模式" AutomationProperties.AutomationId="Desktop"/>
                     <TextBlock Text="指定尺寸后可选择是否切换桌面分辨率和刷新率。结束管理时尝试恢复原模式。" Style="{StaticResource Subtle}"/>
                 </StackPanel>
-                <StackPanel x:Name="PagePerf" Spacing="12" Padding="20,12,20,18" MaxWidth="920">
+                <StackPanel x:Name="PagePerf" Spacing="12" Padding="20,12,20,18">
                     <Border Style="{StaticResource Surface}" Padding="16,10">
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                             <StackPanel Spacing="2">
@@ -226,7 +251,7 @@
                     <TextBlock Text="退出行为" Style="{StaticResource Heading}" Margin="0,8,0,0"/>
                     <CheckBox x:Name="AutoClose" Content="游戏退出并完成恢复后关闭工具" AutomationProperties.AutomationId="AutoClose"/>
                 </StackPanel>
-                <StackPanel x:Name="PageLogs" Spacing="12" Padding="20,12,20,18" MaxWidth="920">
+                <StackPanel x:Name="PageLogs" Spacing="12" Padding="20,12,20,18">
                     <Expander x:Name="Details" Header="诊断与配置" AutomationProperties.AutomationId="Diagnostics" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
                         <StackPanel Spacing="8">
 
@@ -237,7 +262,7 @@
                         </StackPanel>
                     </Expander>
                 </StackPanel>
-                <StackPanel x:Name="PagePrefs" Spacing="12" Padding="20,12,20,18" MaxWidth="920">
+                <StackPanel x:Name="PagePrefs" Spacing="12" Padding="20,12,20,18">
                     <TextBlock Text="托盘行为" Style="{StaticResource Heading}"/>
                     <CheckBox x:Name="Minimize" Content="启动后最小化到托盘" AutomationProperties.AutomationId="Minimize" Click="Preferences"/>
                     <CheckBox x:Name="ToTray" Content="关闭时隐藏到托盘" AutomationProperties.AutomationId="ToTray" Click="Preferences"/>

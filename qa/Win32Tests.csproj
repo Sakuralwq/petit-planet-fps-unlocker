@@ -2,13 +2,14 @@
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>
     <OutputType>Exe</OutputType>
-    <UseWindowsForms>true</UseWindowsForms>
+    <PlatformTarget>x64</PlatformTarget>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <ImplicitUsings>disable</ImplicitUsings>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="Win32Tests.cs;../src/WinUI/Win32Desktop.cs;../src/Localization.cs;../src/DiagLogger.cs;../src/AppConfig.cs;../src/SessionCommands.cs;../src/UiContract.cs;../src/DisplayManager.cs;../src/FpsUnlockerEngine.cs;../src/GameDiscovery.cs;../src/ImageVerifier.cs;../src/LaunchFiles.cs;../src/ModuleQuery.cs;../src/NativeMethods.cs;../src/WindowsPlatform.cs;../src/WindowVisibility.cs;../src/AssemblyInfo.cs" />
+    <Compile Include="Win32Tests.cs;../src/WinUI/Win32Desktop.cs;../src/WinUI/NativeCore.cs;../src/Localization.cs;../src/SessionCommands.cs;../src/UiContract.cs;../src/AssemblyInfo.cs" />
+    <None Include="../target/release/petit_planet_core.dll" Link="petit_planet_core.dll" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

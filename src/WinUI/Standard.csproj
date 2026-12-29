@@ -9,7 +9,7 @@
     <WindowsAppSDKDeploymentManagerInitialize>false</WindowsAppSDKDeploymentManagerInitialize>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <PlatformTarget>x64</PlatformTarget>
-    <Version>1.0.4</Version>
+    <Version>1.1.0</Version>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <AssemblyName>PetitPlanetFpsUnlocker</AssemblyName>
     <ApplicationIcon>Assets/Farm.ico</ApplicationIcon>
@@ -22,13 +22,154 @@
     <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
     <PathMap>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\..\..'))=/_/</PathMap>
     <PublishTrimmed>false</PublishTrimmed>
+    <RustTargetDir Condition="'$(RustTargetDir)' == ''">..\..\target\release</RustTargetDir>
   </PropertyGroup>
   <ItemGroup>
-    <Content Update="Assets/Farm.ico" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Farm.ico is embedded via <ApplicationIcon> into PetitPlanetFpsUnlocker.exe (.rsrc #32512);
+         do not duplicate it onto disk in output/publish directories. -->
+    <Content Remove="Assets/Farm.ico" />
     <Content Update="Assets/Farm.png" CopyToOutputDirectory="PreserveNewest" />
-    <Compile Include="../*.cs" Exclude="../MainForm.cs;../OptionsForm.cs;../Program.cs" />
+    <None Include="$(RustTargetDir)\petit_planet_core.dll" Link="petit_planet_core.dll" Condition="Exists('$(RustTargetDir)\petit_planet_core.dll')" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(RustTargetDir)\PetitPlanetHudAgent.dll" Link="PetitPlanetHudAgent.dll" Condition="Exists('$(RustTargetDir)\PetitPlanetHudAgent.dll')" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Compile Include="../AssemblyInfo.cs" />
+    <Compile Include="../Localization.cs" />
+    <Compile Include="../SessionCommands.cs" />
+    <Compile Include="../UiContract.cs" />
     <PackageReference Include="Microsoft.WindowsAppSDK.Runtime" Version="2.7.2" />
     <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.2" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3719.77" ExcludeAssets="all" PrivateAssets="all" />
   </ItemGroup>
+  <!-- A4: Prune 18 Windows App SDK 2.7.2 projection/background-task DLLs verified unreachable
+       from PetitPlanetFpsUnlocker's AssemblyRef closure (retaining WinUI, InteractiveExperiences,
+       Resources, SDK.NET, Bootstrap.Net, WinRT.Runtime, and native Bootstrap.dll). -->
+  <ItemGroup>
+    <_PrunedWasdkFile Include="Microsoft.Security.Authentication.OAuth.Projection.dll" />
+    <_PrunedWasdkFile Include="Microsoft.Windows.ApplicationModel.Background.Projection.dll" />
+    <_PrunedWasdkFile Include="Microsoft.Windows.ApplicationModel.Background.UniversalBGTask.dll" />
+    <_PrunedWasdkFile Include="Microsoft.Windows.ApplicationModel.DynamicDependency.Projection.dll" />
+    <_PrunedWasdkFile Include="Microsoft.Windows.ApplicationModel.WindowsAppRuntime.Projection.dll" />
+    <_PrunedWasdkFile Include="Microsoft.Windows.AppLifecycle.Projection.dll" />
+    <_PrunedWasdkFile Include="Microsoft.Windows.AppNotifications.Builder.Projection.dll" />
+    <_PrunedWasdkFile Include="Microsoft.Windows.AppNotifications.Projection.dll" />
+    <_PrunedWasdkFile Include="Microsoft.Windows.BadgeNotifications.Projection.dll" />
+    <_PrunedWasdkFile Include="Microsoft.Windows.Foundation.Projection.dll" />
+    <_PrunedWasdkFile Include="Microsoft.Windows.Management.Deployment.Projection.dll" />
+    <_PrunedWasdkFile Include="Microsoft.Windows.Media.Capture.Projection.dll" />
+    <_PrunedWasdkFile Include="Microsoft.Windows.PushNotifications.Projection.dll" />
+    <_PrunedWasdkFile Include="Microsoft.Windows.Security.AccessControl.Projection.dll" />
+    <_PrunedWasdkFile Include="Microsoft.Windows.Storage.Pickers.Projection.dll" />
+    <_PrunedWasdkFile Include="Microsoft.Windows.Storage.Projection.dll" />
+    <_PrunedWasdkFile Include="Microsoft.Windows.System.Power.Projection.dll" />
+    <_PrunedWasdkFile Include="Microsoft.Windows.System.Projection.dll" />
+  </ItemGroup>
+  <Target Name="PruneUnusedWasdkProjections" AfterTargets="ResolvePackageAssets;ResolveAssemblyReferences" BeforeTargets="CopyFilesToOutputDirectory;ComputeFilesToPublish">
+    <PropertyGroup>
+      <_PrunedWasdkList>;@(_PrunedWasdkFile);</_PrunedWasdkList>
+    </PropertyGroup>
+    <ItemGroup>
+      <RuntimeCopyLocalItems Remove="@(RuntimeCopyLocalItems)" Condition="'$(_PrunedWasdkList.IndexOf(&quot;;%(Filename)%(Extension);&quot;, System.StringComparison.OrdinalIgnoreCase))' != '-1'" />
+      <NativeCopyLocalItems Remove="@(NativeCopyLocalItems)" Condition="'$(_PrunedWasdkList.IndexOf(&quot;;%(Filename)%(Extension);&quot;, System.StringComparison.OrdinalIgnoreCase))' != '-1'" />
+      <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems)" Condition="'$(_PrunedWasdkList.IndexOf(&quot;;%(Filename)%(Extension);&quot;, System.StringComparison.OrdinalIgnoreCase))' != '-1'" />
+      <ReferenceCopyLocalPaths Remove="@(ReferenceCopyLocalPaths)" Condition="'$(_PrunedWasdkList.IndexOf(&quot;;%(Filename)%(Extension);&quot;, System.StringComparison.OrdinalIgnoreCase))' != '-1'" />
+    </ItemGroup>
+  </Target>
+  <UsingTask TaskName="PruneDepsJsonTask" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <DepsFile ParameterType="System.String" Required="true" />
+      <PrunedNames ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System" />
+      <Using Namespace="System.Collections.Generic" />
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.Text" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        if (!File.Exists(DepsFile)) return true;
+        var drop = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in PrunedNames) drop.Add(item.ItemSpec);
+        string text = File.ReadAllText(DepsFile, Encoding.UTF8);
+        bool changed = false;
+
+        // Parse and remove only exact `"<path>/<PrunedDll>": { ... }` entries inside deps.json.
+        // Uses pure BCL string scanning so RoslynCodeTaskFactory never depends on host System.Text.Json paths.
+        int i = 0;
+        var sb = new StringBuilder(text.Length);
+        while (i < text.Length)
+        {
+            if (text[i] == '"')
+            {
+                int keyStart = i;
+                int keyEnd = i + 1;
+                while (keyEnd < text.Length)
+                {
+                    if (text[keyEnd] == '\\') { keyEnd += 2; continue; }
+                    if (text[keyEnd] == '"') break;
+                    keyEnd++;
+                }
+                if (keyEnd < text.Length)
+                {
+                    string key = text.Substring(keyStart + 1, keyEnd - keyStart - 1);
+                    string fileName = Path.GetFileName(key.Replace('\\', '/'));
+                    int p = keyEnd + 1;
+                    while (p < text.Length && char.IsWhiteSpace(text[p])) p++;
+                    if (p < text.Length && text[p] == ':' && drop.Contains(fileName))
+                    {
+                        p++;
+                        while (p < text.Length && char.IsWhiteSpace(text[p])) p++;
+                        if (p < text.Length && text[p] == '{')
+                        {
+                            int depth = 0;
+                            bool inStr = false;
+                            while (p < text.Length)
+                            {
+                                char c = text[p++];
+                                if (inStr)
+                                {
+                                    if (c == '\\' && p < text.Length) p++;
+                                    else if (c == '"') inStr = false;
+                                }
+                                else if (c == '"') inStr = true;
+                                else if (c == '{') depth++;
+                                else if (c == '}') { depth--; if (depth == 0) break; }
+                            }
+                            while (p < text.Length && char.IsWhiteSpace(text[p])) p++;
+                            if (p < text.Length && text[p] == ',')
+                            {
+                                p++;
+                            }
+                            else
+                            {
+                                // Last entry in object: strip preceding comma from sb.
+                                int back = sb.Length - 1;
+                                while (back >= 0 && char.IsWhiteSpace(sb[back])) back--;
+                                if (back >= 0 && sb[back] == ',') sb.Length = back;
+                            }
+                            while (p < text.Length && (text[p] == '\r' || text[p] == '\n')) p++;
+                            // Trim leading indentation spaces on the removed key's line.
+                            int lineStart = sb.Length;
+                            while (lineStart > 0 && (sb[lineStart - 1] == ' ' || sb[lineStart - 1] == '\t')) lineStart--;
+                            if (lineStart < sb.Length && (lineStart == 0 || sb[lineStart - 1] == '\n' || sb[lineStart - 1] == '{'))
+                                sb.Length = lineStart;
+                            i = p;
+                            changed = true;
+                            continue;
+                        }
+                    }
+                    // Copy the entire string literal intact so embedded quotes aren't misread.
+                    sb.Append(text, keyStart, keyEnd - keyStart + 1);
+                    i = keyEnd + 1;
+                    continue;
+                }
+            }
+            sb.Append(text[i++]);
+        }
+        if (changed)
+            File.WriteAllText(DepsFile, sb.ToString(), new UTF8Encoding(false));
+      ]]></Code>
+    </Task>
+  </UsingTask>
+  <Target Name="PruneUnusedWasdkFromDepsJson" AfterTargets="GenerateBuildDependencyFile;GeneratePublishDependencyFile" BeforeTargets="CopyFilesToOutputDirectory;ComputeFilesToPublish">
+    <PruneDepsJsonTask DepsFile="$(ProjectDepsFilePath)" PrunedNames="@(_PrunedWasdkFile)" Condition="Exists('$(ProjectDepsFilePath)')" />
+    <PruneDepsJsonTask DepsFile="$(PublishDepsFilePath)" PrunedNames="@(_PrunedWasdkFile)" Condition="'$(PublishDepsFilePath)' != '' and Exists('$(PublishDepsFilePath)')" />
+  </Target>
 </Project>

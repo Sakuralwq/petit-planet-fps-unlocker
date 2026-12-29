@@ -5,13 +5,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/version.ps1"
 
-$csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-if (-not (Test-Path $csc)) {
-    throw "未找到 64 位 C# 编译器: $csc"
-}
-
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$srcDir = Join-Path $repoRoot 'src'
 $distDir = Join-Path $repoRoot 'dist'
 
 if ([string]::IsNullOrWhiteSpace($OutputPath)) {
@@ -23,47 +17,37 @@ if (-not [string]::IsNullOrWhiteSpace($outputDir) -and -not (Test-Path $outputDi
     New-Item -ItemType Directory -Path $outputDir -Force | Out-Null
 }
 
-& $csc `
-    /nologo `
-    /warn:4 `
-    /target:winexe `
-    /platform:x64 `
-    /optimize+ `
-    /utf8output `
-    "/win32icon:$(Join-Path $srcDir 'WinUI/Assets/Farm.ico')" `
-    "/win32manifest:$(Join-Path $srcDir 'app.manifest')" `
-    "/out:$OutputPath" `
-    /reference:System.dll `
-    /reference:System.Drawing.dll `
-    /reference:System.Windows.Forms.dll `
-    (Join-Path $srcDir 'AssemblyInfo.cs') `
-    (Join-Path $srcDir 'Localization.cs') `
-    (Join-Path $srcDir 'DiagLogger.cs') `
-    (Join-Path $srcDir 'Program.cs') `
-    (Join-Path $srcDir 'SessionCommands.cs') `
-    (Join-Path $srcDir 'WindowsPlatform.cs') `
-    (Join-Path $srcDir 'UiContract.cs') `
-    (Join-Path $srcDir 'AppConfig.cs') `
-    (Join-Path $srcDir 'NativeMethods.cs') `
-    (Join-Path $srcDir 'LaunchFiles.cs') `
-    (Join-Path $srcDir 'ImageVerifier.cs') `
-    (Join-Path $srcDir 'ModuleQuery.cs') `
-    (Join-Path $srcDir 'GameDiscovery.cs') `
-    (Join-Path $srcDir 'DisplayManager.cs') `
-    (Join-Path $srcDir 'WindowVisibility.cs') `
-    (Join-Path $srcDir 'OptionsForm.cs') `
-    (Join-Path $srcDir 'FpsUnlockerEngine.cs') `
-    (Join-Path $srcDir 'MainForm.cs')
-
-if ($LASTEXITCODE -ne 0) {
-    throw "编译失败，退出码: $LASTEXITCODE"
+Push-Location $repoRoot
+try {
+    & cargo build --profile release-lite --locked -p pp-lite
+    if ($LASTEXITCODE -ne 0) {
+        throw "Rust Lite build failed ($LASTEXITCODE)"
+    }
+    $built = Join-Path $repoRoot 'target\release-lite\PetitPlanetFpsUnlocker-Lite.exe'
+    if (-not (Test-Path -LiteralPath $built)) {
+        throw "Expected built Lite binary missing: $built"
+    }
+    if ([IO.Path]::GetFullPath($built) -ine [IO.Path]::GetFullPath($OutputPath)) {
+        Copy-Item -LiteralPath $built -Destination $OutputPath -Force
+    }
+} finally {
+    Pop-Location
 }
 
-Write-Host "编译成功: $OutputPath" -ForegroundColor Green
+$bytes = [IO.File]::ReadAllBytes($OutputPath)
+if ($bytes.Length -lt 4096 -or $bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) {
+    throw "Invalid PE output: $OutputPath"
+}
+$peOff = [BitConverter]::ToInt32($bytes, 0x3C)
+$machine = [BitConverter]::ToUInt16($bytes, $peOff + 4)
+if ($machine -ne 0x8664) {
+    throw "Lite binary must be x64 (got 0x$($machine.ToString('X4')))"
+}
 
 $binary = Get-Item -LiteralPath $OutputPath
 if (!$binary.Length -or $binary.VersionInfo.ProductVersion -cne $displayVersion -or
-    $binary.VersionInfo.FileVersion -cne $fileVersion -or
-    [Reflection.AssemblyName]::GetAssemblyName($binary.FullName).Version.ToString() -cne $fileVersion) {
-    throw 'Unexpected assembly metadata'
+    $binary.VersionInfo.FileVersion -cne $fileVersion) {
+    throw "Unexpected native version metadata on $OutputPath (FileVersion=$($binary.VersionInfo.FileVersion), ProductVersion=$($binary.VersionInfo.ProductVersion))"
 }
+
+Write-Host "Lite built (native Rust/Win32): $OutputPath ($($binary.Length) B)" -ForegroundColor Green

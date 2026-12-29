@@ -279,6 +279,54 @@ internal static class Win32Desktop
             Marshal.FreeHGlobal(buffer);
         }
     }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr GetModuleHandleW(string lpModuleName);
+    [DllImport("user32.dll", EntryPoint = "LoadImageW", SetLastError = true)]
+    private static extern IntPtr LoadImageResourceW(IntPtr hInst, IntPtr name, uint type, int cx, int cy, uint fuLoad);
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int nIndex);
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetricsForDpi(int nIndex, uint dpi);
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr hwnd);
+    [DllImport("user32.dll")]
+    private static extern IntPtr SendMessageW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    private const int SM_CXICON = 11;
+    private const int SM_CYICON = 12;
+    private const int SM_CXSMICON = 49;
+    private const int SM_CYSMICON = 50;
+    private const uint IMAGE_ICON = 1;
+    private const uint LR_SHARED = 0x8000;
+    private const uint WM_SETICON = 0x0080;
+    private static readonly IntPtr IDI_APPLICATION = new(32512);
+
+    /// <summary>
+    /// Loads the application icon embedded in the host executable's PE resources (#32512,
+    /// populated by &lt;ApplicationIcon&gt;) at the target window's per-monitor DPI without
+    /// requiring a duplicate .ico file on disk.
+    /// </summary>
+    internal static IntPtr LoadEmbeddedAppIcon(bool small, bool shared, nint hwnd = 0)
+    {
+        IntPtr hModule = GetModuleHandleW(null);
+        if (hModule == IntPtr.Zero) return IntPtr.Zero;
+        uint dpi = hwnd != 0 ? GetDpiForWindow(hwnd) : 0;
+        int cx = dpi != 0
+            ? GetSystemMetricsForDpi(small ? SM_CXSMICON : SM_CXICON, dpi)
+            : GetSystemMetrics(small ? SM_CXSMICON : SM_CXICON);
+        int cy = dpi != 0
+            ? GetSystemMetricsForDpi(small ? SM_CYSMICON : SM_CYICON, dpi)
+            : GetSystemMetrics(small ? SM_CYSMICON : SM_CYICON);
+        if (cx <= 0) cx = small ? 16 : 32;
+        if (cy <= 0) cy = small ? 16 : 32;
+        return LoadImageResourceW(hModule, IDI_APPLICATION, IMAGE_ICON, cx, cy, shared ? LR_SHARED : 0u);
+    }
+
+    internal static void SetWindowSmallIcon(nint hwnd, IntPtr hIcon)
+    {
+        if (hwnd != 0 && hIcon != IntPtr.Zero)
+            SendMessageW(hwnd, WM_SETICON, IntPtr.Zero, hIcon);
+    }
 }
 
 internal sealed class Win32TrayItem
@@ -437,6 +485,11 @@ internal sealed class Win32TrayHost : IDisposable
                 if (cx <= 0) cx = 16;
                 if (cy <= 0) cy = 16;
                 iconHandle = LoadImageW(IntPtr.Zero, iconPath, IMAGE_ICON, cx, cy, LR_LOADFROMFILE);
+                ownsIcon = iconHandle != IntPtr.Zero;
+            }
+            if (iconHandle == IntPtr.Zero)
+            {
+                iconHandle = Win32Desktop.LoadEmbeddedAppIcon(small: true, shared: false, hwnd: owner);
                 ownsIcon = iconHandle != IntPtr.Zero;
             }
             if (iconHandle == IntPtr.Zero)

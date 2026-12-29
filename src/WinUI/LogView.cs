@@ -10,13 +10,28 @@ using Microsoft.UI.Xaml.Controls;
 
 namespace PetitPlanetFpsUnlocker;
 
+public sealed class DisplayLogItem
+{
+    internal LogRow Row { get; }
+    public string Text { get; }
+
+    internal DisplayLogItem(LogRow row, string text)
+    {
+        Row = row;
+        Text = text;
+    }
+
+    public override string ToString() => Text;
+}
+
 public sealed partial class LogView : UserControl
 {
     private readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromSeconds(5)};
     private CancellationTokenSource pending;
     private List<LogRow> rows=new();
+    private int capacityHint=LogReader.InitialCapacity;
     private bool active;
-    private bool languageDirty;
+    private bool languageDirty, clearing;
     private ScrollViewer scroll;
     private double lastOffset;
     private Func<string> feedbackProvider;
@@ -66,8 +81,15 @@ public sealed partial class LogView : UserControl
         try
         {
             int source=SourceFile.SelectedIndex;
-            var data=await Task.Run(()=>LogReader.Load(Log,source,request.Token));
+            var previous=rows;
+            int hint=capacityHint;
+            var (data,nextHint)=await Task.Run(()=>
+            {
+                var loaded=LogReader.Load(Log,source,request.Token,previous,hint,out int next);
+                return (loaded,next);
+            });
             if(request.IsCancellationRequested||!active)return;
+            capacityHint=nextHint;
             if(languageDirty || !data.SequenceEqual(rows)){languageDirty=false;rows=data;Filter();}
             else { int count=Rows.Items.Count; SetFeedback(()=>count+Localization.T(" 条")); }
         }
@@ -79,39 +101,54 @@ public sealed partial class LogView : UserControl
     private void QueryChanged(object sender,TextChangedEventArgs e)=>Filter();
     private void Clear(object sender,RoutedEventArgs e)
     {
-        Query.Text=Day.Text=Build.Text="";
-        Level.SelectedIndex=SourceFile.SelectedIndex=0;
+        clearing=true;
+        try
+        {
+            Query.Text=Day.Text=Build.Text="";
+            Level.SelectedIndex=SourceFile.SelectedIndex=0;
+        }
+        finally { clearing=false; }
         Filter();
     }
-    private sealed record DisplayLogItem(LogRow Row,int Ordinal,string Text)
+    // Identical redacted rows match the same filter. Only compute occurrence
+    // numbers while restoring an actual selection, never for unselected lists.
+    private static IEnumerable<(DisplayLogItem Item,int Ordinal)> Numbered(IEnumerable<DisplayLogItem> items)
     {
-        public override string ToString()=>Text;
+        var counts=new Dictionary<LogRow,int>();
+        foreach(var item in items)
+        {
+            counts.TryGetValue(item.Row,out int index);
+            counts[item.Row]=index+1;
+            yield return (item,index);
+        }
     }
+
     private void Filter()
     {
-        if(!active)return;
+        if(!active||clearing)return;
         languageDirty=false;
-        var selectedKeys=new HashSet<(LogRow Row,int Ordinal)>();
-        foreach(var selected in Rows.SelectedItems)
-            if(selected is DisplayLogItem d) selectedKeys.Add((d.Row,d.Ordinal));
+        HashSet<(LogRow Row,int Ordinal)> selectedKeys=null;
+        if(Rows.SelectedItems.Count>0)
+        {
+            var selected=Rows.SelectedItems.Cast<DisplayLogItem>().ToHashSet();
+            selectedKeys=Numbered(Rows.Items.Cast<DisplayLogItem>())
+                .Where(x=>selected.Contains(x.Item)).Select(x=>(x.Item.Row,x.Ordinal)).ToHashSet();
+        }
         var level=Level.SelectedIndex>0?Level.SelectedItem.ToString():"";
         var dayText=Day.Text.Trim();
         var buildText=Build.Text.Trim();
         var queryText=Query.Text.Trim();
-        var seenCounts=new Dictionary<LogRow,int>();
         var items=new List<DisplayLogItem>();
         foreach(var r in rows)
         {
-            seenCounts.TryGetValue(r,out int occ);
-            seenCounts[r]=occ+1;
-            if(!r.Matches(level,dayText,buildText,queryText,Localization.T))continue;
-            items.Add(new DisplayLogItem(r,occ,r.FormatLocalized(Localization.T)));
+            if(r.MatchText(level,dayText,buildText,queryText,Localization.T) is string text)
+                items.Add(new DisplayLogItem(r,text));
         }
         Rows.ItemsSource=items;
-        if(selectedKeys.Count>0)
+        if(selectedKeys is { Count: >0 })
         {
-            foreach(var item in items)
-                if(selectedKeys.Contains((item.Row,item.Ordinal))) Rows.SelectedItems.Add(item);
+            foreach(var (item,ordinal) in Numbered(items))
+                if(selectedKeys.Contains((item.Row,ordinal))) Rows.SelectedItems.Add(item);
         }
         int count=Rows.Items.Count;
         SetFeedback(()=>count+Localization.T(" 条"));

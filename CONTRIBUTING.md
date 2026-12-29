@@ -4,7 +4,7 @@
 
 ## 1. 开发环境搭建
 
-在 Windows x64 使用 Git 和 PowerShell 7。Lite 与共享测试使用 .NET Framework 4.8 的 x64 编译器，构建 WinUI 项目还需要 .NET 10 SDK 和项目锁定的 NuGet 依赖。
+在 Windows x64 使用 Git、PowerShell 7 与 Rust stable 工具链（Edition 2024，`x86_64-pc-windows-msvc`，MSVC Build Tools 与 Windows 11 SDK，含 `rustfmt` 与 `clippy`）。构建标准版（WinUI 3）还需要 .NET 10 SDK 和项目锁定的 NuGet 依赖；构建安装器需要 Inno Setup 6.7.4（`ISCC.exe`）和 .NET Framework x64 编译器。
 
 ```powershell
 git clone https://github.com/Sakuralwq/petit-planet-fps-unlocker.git
@@ -13,50 +13,34 @@ cd petit-planet-fps-unlocker
 ./scripts/test-all.ps1
 ```
 
-选择新输出目录，保留原有验收文件。只构建 Lite 可运行 ./scripts/build.ps1，默认生成 dist/PetitPlanetFpsUnlocker-Lite.exe。完整测试使用 ./scripts/test-all.ps1，须在授权的隔离环境执行。日志读取测试可单独运行 dotnet run --project qa/LogTests.csproj。
-
-附加配置契约测试可在仓库根目录运行。使用独立临时目录，避免测试间共享状态。
-
-```powershell
-$work = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))
-$oldTemp, $oldTmp = $env:TEMP, $env:TMP
-try {
-    $env:TEMP = $env:TMP = $work.FullName
-    $sources = Get-ChildItem src/*.cs -File | Where-Object Name -ne 'Program.cs'
-    & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /platform:x64 "/out:$work/contracts.exe" (Resolve-Path qa/Contracts.cs).Path (Resolve-Path qa/LanguageTests.cs).Path $sources.FullName
-    if ($LASTEXITCODE) { throw 'Compilation failed' }
-    & "$work/contracts.exe" --offline-ui-test
-    if ($LASTEXITCODE) { throw 'Contract check failed' }
-} finally {
-    $env:TEMP, $env:TMP = $oldTemp, $oldTmp
-}
-```
+选择新输出目录，保留原有验收文件。只构建纯原生 Lite 可运行 `./scripts/build.ps1`，默认生成 `dist/PetitPlanetFpsUnlocker-Lite.exe`。只运行 Rust 工作区检查与单测可运行 `./scripts/test.ps1`。完整测试使用 `./scripts/test-all.ps1`（涵盖 `cargo fmt`、`cargo clippy`、`pp-core --no-default-features` 检查、Rust 单元/集成测试以及 `LogTests`、`Win32Tests`、`AbiInteropTests`），须在隔离环境执行。
 
 ## 2. 目录结构
 
 ```text
+├── crates/
+│   ├── pp-core/               # 纯 Rust 核心业务逻辑（支持 no_std + alloc）：配置、PE32+ 扫描、验签分类、遮挡、脱敏、HUD 协议
+│   ├── pp-win32/              # Win32 平台实现（仅依赖 windows-sys）：CNG SHA-256、WinVerifyTrust、进程/模块校验、显示与恢复日志、引擎与主版 HUD 客户端
+│   ├── pp-ffi/                # 稳定 C ABI 动态库（petit_planet_core.dll），供 WinUI 3 标准版调用
+│   ├── pp-hud-agent/          # 标准版专属 HUD 模块（PetitPlanetHudAgent.dll，绝不编入 Lite）
+│   ├── pp-multi-host/         # 标准版多开设置与启动管理
+│   ├── pp-multi-agent/        # 标准版多开组件（PetitPlanetMultiAgent.dll）
+│   └── pp-lite/               # 纯 Rust + windows-sys 原生 Win32 Lite 单文件前端
+├── include/
+│   └── petit_planet_core.h    # C ABI 契约头文件（PP_ABI_VERSION = 2）
 ├── src/
-│   ├── Program.cs             # 程序入口、单实例互斥锁与未捕获异常兜底
-│   ├── MainForm.cs            # 主窗口界面与系统托盘交互
-│   ├── FpsUnlockerEngine.cs   # PE 特征码严格扫描、游戏进程启动与帧率同步
-│   ├── AppConfig.cs           # config.ini 原子读写与默认配置恢复
-│   ├── LaunchFiles.cs         # 启动文件句柄、身份比对与加载映像核对
-│   ├── DiagLogger.cs          # 本地诊断日志与路径脱敏
-│   ├── AssemblyInfo.cs        # 程序集版本和产品信息
-│   ├── NativeMethods.cs       # Win32 API P/Invoke 声明
+│   ├── WinUI/                 # WinUI 3 标准版前端及薄 P/Invoke 适配层（NativeCore.cs 等）
+│   ├── AssemblyInfo.cs        # 程序集版本与产品信息
 │   └── app.manifest           # asInvoker 清单与高 DPI 适配
-├── tests/
-│   └── SelfTests.cs           # 自动化测试入口（PE 解析、边界与配置恢复）
-├── scripts/
-│   ├── build.ps1              # 一键编译脚本
-│   └── test.ps1               # 一键运行自动化测试脚本
-└── .github/                   # Issue/PR 模板与 手动 CI 构建配置
+├── qa/                        # C# <-> Rust ABI 互操作、日志脱敏与 Win32 自动化测试
+├── scripts/                   # 构建、测试、打包与发行校验脚本
+└── .github/                   # Issue/PR 模板与手动 CI 构建配置
 ```
 
 ## 3. 代码风格与规范
 
-- 遵循仓库根目录的 `.editorconfig`（UTF-8、4 空格缩进、LF 换行）。
-- Lite 和共享代码须兼容 C# 5，WinUI 项目使用 .NET 10 SDK。
+- 遵循仓库根目录的 `.editorconfig`（UTF-8、4 空格缩进、LF 换行），Rust 代码必须通过 `cargo fmt --all -- --check` 与 `cargo clippy --workspace --all-targets -- -D warnings`。
+- 严格控制 `unsafe` 与第三方依赖；非 UI 业务逻辑全部收敛在 Rust 共享核心，禁止维护双引擎或重复实现。
 - 请勿在代码中硬编码任何个人本机路径、账号信息、固定游戏 RVA 偏移或第三方非开源代码。
 
 ## 4. 兼容性反馈
@@ -81,9 +65,9 @@ try {
 
 ## 双前端
 
-运行 pwsh -File scripts/build-standard.ps1 构建 x64 的 WinUI 项目。需要 .NET 10 SDK。锁文件固定 WinUI 3 投影与 Windows App Runtime 2.7.2 依赖。程序使用系统桌面运行时，请保留完整目录。UI 与受控回归分别记录。SessionCommands.cs 负责共享命令，WinUI 子目录不进入 Lite 编译列表。双版本打包使用 scripts/package.ps1。手动工作流不负责公开发布。
+运行 `pwsh -File scripts/build-standard.ps1` 构建 x64 的 WinUI 3 标准版（正式打包时使用 `-RequireHudAgent`，包含 `petit_planet_core.dll`、`PetitPlanetHudAgent.dll` 和 `PetitPlanetMultiAgent.dll`）；运行 `pwsh -File scripts/build.ps1` 构建纯原生 Rust + Win32 Lite 单文件。WinUI 3 锁文件固定 WinUI 3 投影与 Windows App Runtime 2.7.2 依赖。程序使用系统桌面运行时，请保留完整目录。双版本打包使用 `scripts/package.ps1`。手动工作流不负责公开发布。
 
-应用前端仅通过会话命令和 UI 状态投影管理业务操作。WindowsPlatform.cs 封装显示器和消息循环依赖。WinUI 项目还使用 WinForms 托盘和文件选择器。请保留程序清单中的 asInvoker。
+标准版前端仅通过 `NativeCore.cs` 薄 P/Invoke 适配层（`SafeHandle` + `DefaultDllImportSearchPaths`）调用 Rust 共享核心；Lite 直接静态链接 `pp-core` 与 `pp-win32`（不启用 `hud` feature），无 .NET / WinForms 依赖。请保留两版清单中的 `asInvoker`。
 
 隔离界面测试使用独立进程级 TEMP/TMP 和 --offline-ui-test，数据写入该临时目录下的 PP-UI-103。每组使用新根目录。只有测试共享配置和互斥时才让两版使用同一测试目录。不要把离线界面测试计入正式入口验证。完整回归包含宿主安装信息查询和同名进程发现，须先确认测试机隔离边界。
 
@@ -93,7 +77,7 @@ try {
 
 ## 正式版发布核验
 
-使用 package.ps1 在新目录生成发行制品。发布前请确认授权。
+使用 package.ps1 在新目录生成发行制品。正式便携包使用 `-DenseZip`，需要 Python 3.12 和 zopfli 0.4.3。发布前请确认授权。
 
 1. 审核源码、工作流和测试记录。仅在授权的隔离环境运行完整回归。验证构建与已验收产物分开保存。
 2. 确认工作树干净，核对目标提交、标签和远程发布状态。校验目录中的 Setup、ZIP、Lite EXE 与 SHA256SUMS.txt。下列变量分别取自正式版本和独立验收记录。$sumHash 是 SHA256SUMS.txt 自身的小写 SHA256，$folder 仅含四份附件。

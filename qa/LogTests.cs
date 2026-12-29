@@ -17,8 +17,66 @@ File.WriteAllLines(file,new[]{line+"Event=Exited; PID=102",line+@"D:\Users\PRIVA
   line+"--launch PRIVATE123",line+"LaunchArgs: PRIVATE123",line+"密码 PRIVATE123",
   @"invalid \\net\PRIVATE123",new string('x',5000)+"PRIVATE123","unknown row"});
 var rows=Read();
+{
+    string sample=Path.Combine(folder,"refresh.log");
+    string record=line+"Event=Exited; PID=102";
+    File.WriteAllLines(sample,Enumerable.Repeat(record,1200).Append("invalid"));
+    var first=LogReader.Load(sample,1,CancellationToken.None,null,LogReader.InitialCapacity,out int hint);
+    var second=LogReader.Load(sample,1,CancellationToken.None,first,hint,out int next);
+    Test(first.Count==1201 && hint>65536 && hint==next && second.Count==first.Count &&
+        first.Zip(second,(a,b)=>object.ReferenceEquals(a,b)).All(same=>same),"reuse sanitized rows and notices");
+    var stamp=File.GetLastWriteTimeUtc(sample);
+    File.WriteAllLines(sample,Enumerable.Repeat(record,1199).Append(record.Replace("102","103")).Append("invalid"));
+    File.SetLastWriteTimeUtc(sample,stamp);
+    var third=LogReader.Load(sample,1,CancellationToken.None,second,next,out _);
+    Test(third.Count==1201 && object.ReferenceEquals(second[0],third[0]) &&
+        third[1199].Text.EndsWith("PID=103") && second[1199].Text.EndsWith("PID=102"),"same-length rewrite");
+    File.AppendAllText(sample,record+"\n");
+    var appended=LogReader.Load(sample,1,CancellationToken.None,third,next,out _);
+    Test(appended.Count==1202 && ReferenceEquals(third[1200],appended[1200]) &&
+        appended.Last().Text.EndsWith("PID=102"),"append after notice");
+    File.Move(sample,sample+".1");
+    var rotated=LogReader.Load(sample,2,CancellationToken.None,appended,next,out _);
+    Test(rotated.Count==1202 && rotated.All(r=>r.Source=="轮转") &&
+        !ReferenceEquals(rotated[0],appended[0]),"rotation and source switch invalidate reused source");
+    File.Delete(sample+".1");
+    string longBody=string.Join(" ",Enumerable.Repeat("PID=102",90));
+    File.WriteAllText(sample,line+longBody);
+    var longer=LogReader.Load(sample,1,CancellationToken.None,rotated,next,out _);
+    Test(longer.Single().SafeBody==longBody,"long wire row crosses stack scratch boundary");
+    File.WriteAllText(sample,"");
+    Test(LogReader.Load(sample,1,CancellationToken.None,third,next,out int reset).Count==0 &&
+        reset==LogReader.InitialCapacity,"truncation clears rows and resets size hint");
+    File.Delete(sample);
+
+    int attempts=0;
+    int Retry(byte[] bytes,uint capacity,out uint length)
+    {
+        attempts++;
+        if(attempts==1){length=capacity+1;return NativeCore.PP_ERR_BUFFER_TOO_SMALL;}
+        bytes[0]=65;length=1;return NativeCore.PP_OK;
+    }
+    Test(NativeCore.CallUtf8(Retry,out var retried,16)==NativeCore.PP_OK && attempts==2 && retried=="A",
+        "pooled decoder returns retried content");
+    int growthCalls=0;
+    int Growing(byte[] bytes,uint capacity,out uint length)
+    {
+        growthCalls++;
+        length=capacity+1;
+        return NativeCore.PP_ERR_BUFFER_TOO_SMALL;
+    }
+    Test(NativeCore.CallUtf8Buffer<uint>(Growing,(_,n)=>n,out var decoded,16)==NativeCore.PP_ERR_BUFFER_TOO_SMALL &&
+        growthCalls==2 && decoded==0,"continued growth returns failure after one retry without decoding stale bytes");
+    attempts=0;
+    try
+    {
+        NativeCore.CallUtf8Buffer<int>(Retry,(_,_)=>throw new OperationCanceledException(),out _,16);
+        throw new Exception("decoder cancellation swallowed");
+    }
+    catch(OperationCanceledException){Test(attempts==2,"decoder cancellation after buffer growth");}
+}
 Test(rows[0].Text.EndsWith("Event=Stopped; PID=101")&&rows[1].Text.EndsWith("Event=Exited; PID=102"),"rotation order");
-Test(rows.Count(r=>r.Matches("WARN","2026-12","1.0.3","EXITED"))==1,"combined filters");
+Test(rows.Count(r=>r.MatchText("WARN","2026-12","1.0.3","EXITED")!=null)==1,"combined filters");
 Test(rows[5].Text.Contains("  WARN  ")&&rows[5].Text.EndsWith("[已隐藏]")&&!rows[5].Text.Contains("PRIVATE123"),"unknown key-value hidden with header preserved");
 Test(rows[6].Text.EndsWith("stage=Runtime [已隐藏]")&&!rows[6].Text.Contains("TargetFps=144"),"mixed line keeps safe prefix and hides unknown tail");
 Test(rows.Last().Text.EndsWith("格式异常，已隐藏")&&!rows.Last().Text.Contains("unknown row"),"malformed line hidden");
@@ -69,6 +127,14 @@ var localizedRow=new LogRow("轮转","","","","轮转 · 条目过多，已截�
 Test(localizedRow.FormatLocalized()=="轮转 · 条目过多，已截断","log row source and notice structured format");
 Test(localizedRow.FormatLocalized(k=>k=="轮转"?"Rotated":k=="条目过多，已截断"?"Too many entries; truncated":k)=="Rotated · Too many entries; truncated","log row formats source and notice via active translator");
 var hiddenRow=new LogRow("当前","2026-12-16T22:12:10.000Z","v1.0.4 v1","WARN","当前  2026-12-16T22:12:10.000Z  v1.0.4 v1  WARN  [已隐藏]  stage=Runtime [已隐藏]") { SafeCategory="[已隐藏]", SafeBody="stage=Runtime [已隐藏]" };
+int translations = 0;
+string TranslateOnce(string key) { translations++; return key == "轮转" ? "Rotated" : key; }
+Test(localizedRow.MatchText("", "", "", "rotated", TranslateOnce)=="Rotated · 条目过多，已截断" && translations==2,
+    "localized search reuses display text without translating twice");
+Test(localizedRow.MatchText("", "", "", "轮转", TranslateOnce)!=null &&
+    localizedRow.MatchText("", "", "", "not found", TranslateOnce)==null, "match original and localized fields");
+Test(object.ReferenceEquals(hiddenRow.Text, hiddenRow.FormatLocalized(k => k)), "unchanged display text shares its sanitized string");
+Test(object.ReferenceEquals(localizedRow.Text, localizedRow.FormatLocalized()), "unchanged notice shares its sanitized string");
 Test(hiddenRow.FormatLocalized(k=>k=="当前"?"Current":k=="[已隐藏]"?"[Hidden]":k)=="Current  2026-12-16T22:12:10.000Z  v1.0.4 v1  WARN  [Hidden]  stage=Runtime [Hidden]","log row translates hidden markers in active locale");
 Test(rows[0].SafeCategory=="Test" && rows[0].SafeBody=="Event=Stopped; PID=101","log row preserves structured category and body");
 LogReader.Export(file+".txt",file,safe);
@@ -89,7 +155,7 @@ try{LogReader.Load(file,0,cancel.Token);throw new Exception("cancel");}catch(Ope
 DiagLogger.SetLogFilePathForTesting(file);
 File.WriteAllText(file,"");
 DiagLogger.LogWarning("Test","TargetFps=144");
-Test(Read().Any(r=>r.Version=="v"+DiagLogger.ToolVersion && r.Matches("WARN","",DiagLogger.ToolVersion,"TargetFps=144")),"candidate version round-trip");
+Test(Read().Any(r=>r.Version=="v"+DiagLogger.ToolVersion && r.MatchText("WARN","",DiagLogger.ToolVersion,"TargetFps=144")!=null),"candidate version round-trip");
 var continuous=Task.Run(()=>{
     for(int i=0;i<1024;i++)DiagLogger.LogWarning("Test","item"+i+" "+new string('z',700)+" token=PRIVATE123");
 });
@@ -307,13 +373,4 @@ for(int round=1;round<=3;round++){
         out int ov,out bool mkConc,out bool mkAny,out int rds);
     ValidateRotationStats(mAtt,mOk,mDen,mOth,rAtt,rOk,rDen,rOth,wAtt,wOk,wDen,wOth,ov,mkConc,mkAny,rds);
     Test(true,$"concurrent append / rotation r{round} reads={rds} overlap={ov} move={mOk}/{mAtt}(den={mDen},oth={mOth},first={first}) recreate={rOk}/{rAtt}(den={rDen},oth={rOth}) markerWrite={wOk}/{wAtt}(den={wDen},oth={wOth}) markerConcurrent={mkConc} markerAny={mkAny}"+(err.Length>0?(" firstOther="+err):""));
-}
-
-namespace PetitPlanetFpsUnlocker
-{
-    internal static class AppLifetime
-    {
-        public static bool Isolated=>true;
-        public static string TestRoot=>throw new InvalidOperationException();
-    }
 }

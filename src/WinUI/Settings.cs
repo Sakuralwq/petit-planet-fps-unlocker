@@ -113,10 +113,29 @@ public sealed partial class StandardWindow
         fillingOptions = true;
         try
         {
-            Screen.Items.Clear();
-            foreach (var item in monitors)
-                Screen.Items.Add(item.Screen.DeviceName + (item.Screen.Primary ? Localization.T("（主） ") : " ") + item.Current);
-            Screen.SelectedIndex = DisplayManager.ResolveMonitorIndex(monitors, targetId);
+            int targetIdx = DisplayManager.ResolveMonitorIndex(monitors, targetId);
+            bool same = Screen.Items.Count == monitors.Count;
+            if (same)
+            {
+                for (int i = 0; i < monitors.Count; i++)
+                {
+                    var item = monitors[i];
+                    string label = item.Screen.DeviceName + (item.Screen.Primary ? Localization.T("（主） ") : " ") + item.Current;
+                    if (!string.Equals(Screen.Items[i] as string, label, StringComparison.Ordinal))
+                    {
+                        same = false;
+                        break;
+                    }
+                }
+            }
+            if (!same)
+            {
+                Screen.Items.Clear();
+                foreach (var item in monitors)
+                    Screen.Items.Add(item.Screen.DeviceName + (item.Screen.Primary ? Localization.T("（主） ") : " ") + item.Current);
+            }
+            if (Screen.SelectedIndex != targetIdx)
+                Screen.SelectedIndex = targetIdx;
             UpdateOptionControls();
         }
         finally { fillingOptions = previous; }
@@ -230,7 +249,7 @@ public sealed partial class StandardWindow
     {
         if(!ready||closing||closed||fillingOptions)return;
         UpdateOptionControls();
-        var draft=config.Snapshot();
+        using var draft=config.Snapshot();
         string error=ValidateOptions(draft,group);
         OptionError(group,error);
         if(error!=null)return;
@@ -244,7 +263,7 @@ public sealed partial class StandardWindow
            draft.Priority!=config.Priority||draft.ReduceBackground!=config.ReduceBackground||
            draft.AutoClose!=config.AutoClose||draft.BackgroundFps!=config.BackgroundFps)
         {
-            var before=config.Snapshot();
+            using var before=config.Snapshot();
             Trace("options-request");
             if(!config.SaveOptions(draft,out error))
             {
@@ -294,17 +313,14 @@ public sealed partial class StandardWindow
         if(!dirty) save.Stop();
         if(!failedExternalConflict && !config.WriteBlocked && !pendingRetry.HasAny && !dirty)
         {
-            if(conflict){Draft.Visibility=Visibility.Collapsed;Notice.IsOpen=false;}
+            if(conflict){Draft.Visibility=Visibility.Collapsed;Notice.IsOpen=false;noticeShowingConflict=false;}
             conflict=false;
             failure=null;
         }
         else if(conflict)
         {
             Draft.Visibility=(dirty||pendingRetry.HasAny)?Visibility.Visible:Visibility.Collapsed;
-            Notice.Severity=InfoBarSeverity.Warning;
-            Notice.Title=Localization.T("配置未保存");
-            Notice.Message=Localization.T(failure??"保存配置失败。");
-            Notice.IsOpen=true;
+            ShowConflictNotice();
         }
         Render();
     }

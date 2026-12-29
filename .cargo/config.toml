@@ -1,0 +1,10 @@
+[target.x86_64-pc-windows-msvc]
+# Hybrid CRT (same model used by Windows App SDK):
+# - Keep `+crt-static` so `libvcruntime` is linked statically (ZERO VCRUNTIME140.dll / VC++ Redist dependency).
+# - Exclude `libucrt.lib` and link OS-inbox `ucrt.lib` (Windows 10/11 system `ucrtbase.dll`),
+#   eliminating ~70 KB of duplicate static UCRT per binary across Lite EXE, pp-ffi, and pp-hud-agent.
+rustflags = [
+    "-C", "target-feature=+crt-static",
+    "-C", "link-arg=/NODEFAULTLIB:libucrt.lib",
+    "-C", "link-arg=ucrt.lib",
+]

@@ -1,0 +1,30 @@
+[package]
+name = "pp-lite"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+build = "build.rs"
+
+[[bin]]
+name = "PetitPlanetFpsUnlocker-Lite"
+path = "src/main.rs"
+
+[dependencies]
+pp-core = { workspace = true, features = ["std"] }
+# Lite MUST NOT enable `hud` feature — zero HUD code or DLL reference.
+pp-win32 = { workspace = true }
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Controls",
+    "Win32_UI_Controls_Dialogs",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }

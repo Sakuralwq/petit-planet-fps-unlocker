@@ -1,0 +1,35 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/pp-core",
+    "crates/pp-win32",
+    "crates/pp-ffi",
+    "crates/pp-hud-agent",
+    "crates/pp-multi-agent",
+    "crates/pp-multi-host",
+    "crates/pp-lite",
+]
+
+[workspace.package]
+version = "1.1.0"
+edition = "2024"
+license = "MIT"
+authors = ["Sakuralwq / PetitPlanetFpsUnlocker"]
+
+[workspace.dependencies]
+windows-sys = { version = "0.101.0" }
+pp-core = { path = "crates/pp-core" }
+pp-win32 = { path = "crates/pp-win32" }
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+panic = "unwind"
+incremental = false
+
+[profile.release-lite]
+inherits = "release"
+opt-level = "z"
+panic = "abort"

@@ -2,20 +2,37 @@
     [string]$Product = "$PSScriptRoot/../dist/release",
     [switch]$PortableOnly,
     [switch]$KeepWork,
+    [switch]$DenseZip,
     [string]$Iscc = $env:ISCC
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 . "$PSScriptRoot/version.ps1"
-$Product = [IO.Path]::GetFullPath($Product)
+$Product = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Product)
 if (Test-Path -LiteralPath $Product) { throw 'Choose a new release directory' }
 $work = (New-Item -ItemType Directory -Path (Join-Path (Split-Path $Product) ([IO.Path]::GetRandomFileName()))).FullName
 try {
 $stage = Join-Path $work 'Stage'
 $lite = Join-Path $work 'PetitPlanetFpsUnlocker-Lite.exe'
 & "$PSScriptRoot/build.ps1" -OutputPath $lite
+& "$PSScriptRoot/check-lite-isolation.ps1" -LiteExe $lite
 & "$PSScriptRoot/build-standard.ps1" -OutputPath $stage -RequireHudAgent
 Copy-Item -LiteralPath "$PSScriptRoot/启动说明.txt" -Destination $stage
+# Ship the redistribution terms for the pinned app-local Windows App SDK files.
+$packages = if ($env:NUGET_PACKAGES) { $env:NUGET_PACKAGES } else { Join-Path $HOME '.nuget/packages' }
+$sdkVersion = ([xml](Get-Content -Raw "$PSScriptRoot/../src/WinUI/Standard.csproj")).Project.ItemGroup.PackageReference |
+    Where-Object Include -eq 'Microsoft.WindowsAppSDK.Runtime' | Select-Object -ExpandProperty Version
+$noticeSources = @(
+    "$PSScriptRoot/../LICENSE"
+    "$PSScriptRoot/../licenses/windows-rs-MIT.txt"
+    "$PSScriptRoot/../licenses/rust-MIT.txt"
+    "$PSScriptRoot/../installer/Languages/LICENSE.txt"
+    "$packages/microsoft.windowsappsdk.runtime/$sdkVersion/license.txt"
+    "$packages/microsoft.windowsappsdk.runtime/$sdkVersion/NOTICE.txt"
+    "$packages/microsoft.windowsappsdk.winui/$sdkVersion/NOTICE.txt"
+)
+$terms = foreach ($notice in $noticeSources) { [IO.File]::ReadAllText($notice) }
+[IO.File]::WriteAllText("$stage/LICENSES.txt", ($terms -join "`n`n"), [Text.UTF8Encoding]::new($false))
 function Get-RelativePathCompat([string]$Root, [string]$FullPath) {
     $rootFull = [IO.Path]::GetFullPath($Root).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
     $targetFull = [IO.Path]::GetFullPath($FullPath)
@@ -40,7 +57,8 @@ $compression = [IO.Compression.CompressionLevel]::Optimal
 if ([Enum]::IsDefined([IO.Compression.CompressionLevel], 'SmallestSize')) {
     $compression = [IO.Compression.CompressionLevel]::SmallestSize
 }
-$zipObj = [IO.Compression.ZipFile]::Open($zip, [IO.Compression.ZipArchiveMode]::Create)
+$zipInput = if ($DenseZip) { Join-Path $work 'standard.zip' } else { $zip }
+$zipObj = [IO.Compression.ZipFile]::Open($zipInput, [IO.Compression.ZipArchiveMode]::Create)
 try {
     foreach ($item in $payload) {
         $srcFile = Join-Path $stage ($item.Path.Replace('/', '\'))
@@ -48,6 +66,12 @@ try {
     }
 } finally {
     $zipObj.Dispose()
+}
+$payload | Export-Csv "$work/Payload.csv" -NoTypeInformation -Encoding utf8
+if ($DenseZip) {
+    # Only the build machine needs Python. The output remains ordinary Deflate.
+    & python -P "$PSScriptRoot/dense-zip.py" $zipInput "$work/Payload.csv" $zip
+    if ($LASTEXITCODE -ne 0) { throw "Portable ZIP compression failed ($LASTEXITCODE)" }
 }
 Copy-Item -LiteralPath $lite -Destination "$delivery/$prefix-Lite-x64.exe"
 function Write-Sums {
@@ -58,11 +82,24 @@ function Write-Sums {
 }
 Write-Sums
 & "$PSScriptRoot/release-draft.ps1" -Product $delivery -VerifyOnly
-$check = Join-Path $work 'Extracted'
-[IO.Compression.ZipFile]::ExtractToDirectory($zip,$check)
-if (Compare-Object $payload (Get-Payload $check) -Property Path,Bytes,SHA256 -CaseSensitive) { throw 'ZIP payload mismatch' }
+# Read each entry through the decompressor. The ZIP is written in payload order.
+# Keep the separate real extraction test in installer/portable QA.
+$archive = [IO.Compression.ZipFile]::OpenRead($zip)
+try {
+    if ($archive.Entries.Count -ne $payload.Count) { throw 'ZIP entry count mismatch' }
+    for ($i = 0; $i -lt $payload.Count; $i++) {
+        $entry = $archive.Entries[$i]
+        $expected = $payload[$i]
+        if (![string]::Equals($entry.FullName, $expected.Path, [StringComparison]::Ordinal) -or
+            $entry.Length -ne $expected.Bytes) { throw "ZIP name or size mismatch at $i" }
+        $stream = $entry.Open()
+        try {
+            $hash = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash
+            if ($hash -cne $expected.SHA256) { throw "ZIP hash mismatch at $i" }
+        } finally { $stream.Dispose() }
+    }
+} finally { $archive.Dispose() }
 if ($PortableOnly) { return }
-$payload | Export-Csv "$work/Payload.csv" -NoTypeInformation -Encoding utf8
 if (!$Iscc) { throw 'Set ISCC to the compiler path. ZIP and Lite only.' }
 $helper = Join-Path $work "RuntimeCheck.exe"
 $manifest = Join-Path $work "managed-files.txt"

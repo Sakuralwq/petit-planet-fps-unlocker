@@ -391,7 +391,16 @@ internal static class RuntimeCheck
         return nearestExistingDir == null ? offline : 0;
     }
 
-    static int InspectInstallMarkers(string dir, out bool hasReparseChild, out bool hasValidExe, out bool hasValidUninsDat, out bool isEmpty, bool prevMode)
+    static bool IsValidUninsStem(string stem)
+    {
+        if (string.IsNullOrEmpty(stem) || stem.Length != 8) return false;
+        if (!stem.StartsWith("unins", StringComparison.OrdinalIgnoreCase)) return false;
+        return stem[5] >= '0' && stem[5] <= '9' &&
+               stem[6] >= '0' && stem[6] <= '9' &&
+               stem[7] >= '0' && stem[7] <= '9';
+    }
+
+    static int InspectInstallMarkers(string dir, string expectedUninsStem, out bool hasReparseChild, out bool hasValidExe, out bool hasValidUninsDat, out bool isEmpty, bool prevMode)
     {
         hasReparseChild = false;
         hasValidExe = false;
@@ -401,7 +410,8 @@ internal static class RuntimeCheck
         int denied = prevMode ? PrevAccessDenied : DestAccessDenied;
         int unknown = prevMode ? PrevUnknown : Unknown;
 
-        // Only a matching, non-empty Inno pair is an upgrade marker.
+        // Only a matching, non-empty Inno pair (and matching registered uninsNNN stem when specified)
+        // is an upgrade marker.
         var uninstallers = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var dataFiles = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
         string pattern = dir.EndsWith("\\", StringComparison.Ordinal) ? dir + "*" : dir + "\\*";
@@ -431,8 +441,7 @@ internal static class RuntimeCheck
                 if (data.nFileSizeLow == 0 && data.nFileSizeHigh == 0) continue;
                 if (string.Equals(name, "PetitPlanetFpsUnlocker.exe", StringComparison.OrdinalIgnoreCase))
                     hasValidExe = true;
-                else if (name.Length == 12 && name.StartsWith("unins", StringComparison.OrdinalIgnoreCase)
-                         && name.Skip(5).Take(3).All(c => c >= '0' && c <= '9'))
+                else if (name.Length == 12 && IsValidUninsStem(name.Substring(0, 8)))
                 {
                     if (name.EndsWith(".dat", StringComparison.OrdinalIgnoreCase)) dataFiles.Add(name.Substring(0, 8));
                     if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) uninstallers.Add(name.Substring(0, 8));
@@ -445,7 +454,9 @@ internal static class RuntimeCheck
                 if (IsOfflineWin32Error(nextErr)) return offline;
                 return unknown;
             }
-            hasValidUninsDat = uninstallers.Overlaps(dataFiles);
+            hasValidUninsDat = expectedUninsStem != null
+                ? (uninstallers.Contains(expectedUninsStem) && dataFiles.Contains(expectedUninsStem))
+                : uninstallers.Overlaps(dataFiles);
             return 0;
         }
         finally
@@ -454,8 +465,9 @@ internal static class RuntimeCheck
         }
     }
 
-    static int InspectPrevious(string path)
+    static int InspectPrevious(string path, string expectedUninsStem)
     {
+        if (expectedUninsStem != null && !IsValidUninsStem(expectedUninsStem)) return PrevUnknown;
         string full;
         int code;
         if (!TryNormalizeLocalPath(path, out full, out code, true)) return code;
@@ -472,7 +484,7 @@ internal static class RuntimeCheck
             return PrevMissing;
         }
         bool hasReparse, hasExe, hasDat, isEmpty;
-        int mr = InspectInstallMarkers(full, out hasReparse, out hasExe, out hasDat, out isEmpty, true);
+        int mr = InspectInstallMarkers(full, expectedUninsStem, out hasReparse, out hasExe, out hasDat, out isEmpty, true);
         if (mr != 0) return mr;
         if (isEmpty) return PrevEmpty;
         if (hasReparse) return PrevReparse;
@@ -480,8 +492,9 @@ internal static class RuntimeCheck
         return PrevIncomplete;
     }
 
-    static int Destination(string path, bool upgrade)
+    static int Destination(string path, bool upgrade, string expectedUninsStem)
     {
+        if (upgrade && expectedUninsStem != null && !IsValidUninsStem(expectedUninsStem)) return Unknown;
         string full;
         int code;
         if (!TryNormalizeLocalPath(path, out full, out code, false)) return code;
@@ -493,7 +506,7 @@ internal static class RuntimeCheck
         if (exists)
         {
             bool hasReparse, hasExe, hasDat, isEmpty;
-            int mr = InspectInstallMarkers(full, out hasReparse, out hasExe, out hasDat, out isEmpty, false);
+            int mr = InspectInstallMarkers(full, upgrade ? expectedUninsStem : null, out hasReparse, out hasExe, out hasDat, out isEmpty, false);
             if (mr != 0) return mr;
             if (!upgrade && !isEmpty) return DestNotEmpty;
             if (upgrade)
@@ -529,11 +542,14 @@ internal static class RuntimeCheck
     {
         try
         {
-            if (args.Length == 2)
+            if (args.Length == 2 || args.Length == 3)
             {
-                if (args[0] == "inspect-prev") return InspectPrevious(args[1]);
-                if (args[0] == "fresh" || args[0] == "upgrade")
-                    return Destination(args[1], args[0] == "upgrade");
+                if (args[0] == "inspect-prev")
+                    return InspectPrevious(args[1], args.Length == 3 ? args[2] : null);
+                if (args[0] == "fresh" && args.Length == 2)
+                    return Destination(args[1], false, null);
+                if (args[0] == "upgrade")
+                    return Destination(args[1], true, args.Length == 3 ? args[2] : null);
                 return Unknown;
             }
             if (args.Length != 1 || !Environment.Is64BitProcess) return Unknown;
@@ -548,8 +564,8 @@ internal static class RuntimeCheck
                 default: return Unknown;
             }
         }
-        catch (UnauthorizedAccessException) { return (args.Length == 2 && args[0] == "inspect-prev") ? PrevAccessDenied : DestAccessDenied; }
+        catch (UnauthorizedAccessException) { return (args.Length >= 2 && args[0] == "inspect-prev") ? PrevAccessDenied : DestAccessDenied; }
         catch (System.ComponentModel.Win32Exception e) { return e.NativeErrorCode == 1223 ? 1223 : Unknown; }
-        catch (Exception) { return (args.Length == 2 && args[0] == "inspect-prev") ? PrevUnknown : Unknown; }
+        catch (Exception) { return (args.Length >= 2 && args[0] == "inspect-prev") ? PrevUnknown : Unknown; }
     }
 }

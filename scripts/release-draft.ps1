@@ -1,9 +1,9 @@
-﻿# Local verification never requires GitHub access.
+# Local verification never requires GitHub access.
 [CmdletBinding(DefaultParameterSetName='Draft')]
 param(
     [Parameter(Mandatory)][string]$Product,
     [Parameter(Mandatory,ParameterSetName='Check')][switch]$VerifyOnly,
-    [Parameter(Mandatory,ParameterSetName='Draft')][ValidateSet('v1.0.4')][string]$Tag,
+    [Parameter(Mandatory,ParameterSetName='Draft')][ValidateSet('v1.1.0')][string]$Tag,
     [ValidatePattern('^[a-f0-9]{64}$')][string]$ExpectedHash,
     [long]$ExpectedLiteSize,
     [switch]$IncludeSetup,
@@ -32,28 +32,41 @@ $sum = (Get-FileHash -LiteralPath $assets[-1]).Hash.ToLowerInvariant()
 if ($ExpectedHash -and $sum -cne $ExpectedHash) { throw 'Untrusted checksum manifest' }
 function Assert-Version($path, $managed) {
     $info = (Get-Item -LiteralPath $path).VersionInfo
-    if ($info.ProductVersion -cne $displayVersion -or $info.FileVersion -cne $fileVersion) { throw "Version mismatch $path" }
+    if ($info.ProductVersion -cne $displayVersion -or $info.FileVersion -cne $fileVersion) { throw "Version mismatch $path (File=$($info.FileVersion), Product=$($info.ProductVersion))" }
     if ($managed -and [Reflection.AssemblyName]::GetAssemblyName($path).Version.ToString() -cne $fileVersion) { throw 'Assembly version mismatch' }
 }
-Assert-Version $assets[1] $true
+# v1.1.0 Lite is a native x64 Rust + Win32 executable (no managed assembly header).
+Assert-Version $assets[1] $false
+$liteBytes = [IO.File]::ReadAllBytes($assets[1])
+$peOff = [BitConverter]::ToInt32($liteBytes, 0x3C)
+if ($liteBytes[0] -ne 0x4D -or $liteBytes[1] -ne 0x5A -or [BitConverter]::ToUInt16($liteBytes, $peOff + 4) -ne 0x8664) {
+    throw 'Lite binary is not valid x64 PE'
+}
 $temp = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
 $zip = [IO.Compression.ZipFile]::OpenRead($assets[0])
 try {
-    $required = '启动说明.txt','PetitPlanetHudAgent.dll','Assets/Farm.ico','Assets/Farm.png','App.xbf','StandardWindow.xbf','LogView.xbf'
+    $required = 'LICENSES.txt','启动说明.txt','petit_planet_core.dll','PetitPlanetHudAgent.dll','PetitPlanetMultiAgent.dll','Assets/Farm.png','App.xbf','StandardWindow.xbf','LogView.xbf'
     foreach ($ext in 'exe','dll','pri','runtimeconfig.json','deps.json') { $required += "PetitPlanetFpsUnlocker.$ext" }
     $seen = @{}
     foreach ($entry in $zip.Entries) {
         if (!$entry.Length -or $seen.ContainsKey($entry.FullName)) { throw "Empty or duplicate entry $($entry.FullName)" }
         $seen[$entry.FullName] = $true
-        if ($entry.FullName -notmatch '^(Assets/Farm\.(ico|png)|启动说明\.txt|[\w.-]+\.(exe|dll|pri|xbf|deps\.json|runtimeconfig\.json))$' -or
+        if ($entry.FullName -notmatch '^(Assets/Farm\.png|LICENSES\.txt|启动说明\.txt|[\w.-]+\.(exe|dll|pri|xbf|deps\.json|runtimeconfig\.json))$' -or
             $entry.FullName -match 'probe|fixture|\.tests\.') { throw "Unexpected item $($entry.FullName)" }
     }
     foreach ($item in $required) {
-        if (!$zip.GetEntry($item).Length) { throw "Missing $item" }
+        $ent = $zip.GetEntry($item)
+        if (!$ent -or !$ent.Length) { throw "Missing $item" }
     }
-    foreach ($ext in 'exe','dll') {
-        [IO.Compression.ZipFileExtensions]::ExtractToFile($zip.GetEntry("PetitPlanetFpsUnlocker.$ext"),$temp)
-        try { Assert-Version $temp ($ext -eq 'dll') } finally { Remove-Item -LiteralPath $temp }
+    foreach ($checkItem in @(
+        @{ Name='PetitPlanetFpsUnlocker.exe'; Managed=$false },
+        @{ Name='PetitPlanetFpsUnlocker.dll'; Managed=$true },
+        @{ Name='petit_planet_core.dll'; Managed=$false },
+        @{ Name='PetitPlanetHudAgent.dll'; Managed=$false },
+        @{ Name='PetitPlanetMultiAgent.dll'; Managed=$false }
+    )) {
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($zip.GetEntry($checkItem.Name), $temp)
+        try { Assert-Version $temp $checkItem.Managed } finally { Remove-Item -LiteralPath $temp }
     }
 } finally { $zip.Dispose() }
 "Verified $displayVersion SHA256SUMS.txt $sum"

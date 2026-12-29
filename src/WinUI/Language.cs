@@ -81,11 +81,12 @@ public sealed partial class StandardWindow
             ApplyLanguage();
             RefreshMonitorLabels();
             RefreshOptionErrors();
-            RefreshStatusLanguage();
+            RefreshMultiLanguage();
             logs?.RefreshLanguage();
             UpdateSidebarLabel();
+            MarkAllPagesDirty();
             if (Nav.SelectedItem is NavigationViewItem item) PageTitle.Text = item.Content.ToString();
-            Render();
+            if (!RefreshStatusLanguage()) Render();
             if (config.LastSaveOutcome == AppConfig.SaveOutcome.CommittedCleanupFailed &&
                 !string.IsNullOrEmpty(config.LastCleanupWarning))
                 Status(config.LastCleanupWarning, false, true);
@@ -95,17 +96,6 @@ public sealed partial class StandardWindow
             releaseLanguage();
             translateWindow = releaseLanguage = delegate { };
         };
-    }
-
-    private void RefreshSessionLanguage()
-    {
-        if (Nav.SelectedItem is NavigationViewItem item && PageTitle.Text != item.Content.ToString())
-            PageTitle.Text = item.Content.ToString();
-        SetText(PathState, Localization.T(pathReady ? "路径已识别" : path.Text.Length == 0 ? "请选择路径" : "路径待检查")
-            + Localization.T("  ·  文件信任按会话核验"));
-        SetText(RateVisibility, Localization.T("游戏可见性   ") + Seen.Text + "     ·     "
-            + Localization.T("后台上限") + "   " + BackgroundLimit.Text);
-        RenderHud();
     }
 
     private void BindText(DependencyObject node, DependencyProperty property, bool watch = false)
@@ -118,10 +108,21 @@ public sealed partial class StandardWindow
         releaseLanguage += () => node.UnregisterPropertyChangedCallback(property, token);
     }
 
+    private bool IsDynamicRenderText(TextBlock block) =>
+        block == HudStatusText || block == HudHotkeyStatus || block == MultiStatusText ||
+        block == PageTitle || block == StateLine || block == Hint || block == Footnote ||
+        block == SessionState || block == Limit || block == Seen || block == BackgroundLimit ||
+        block == RateVisibility || block == PathState || block == DisplayInfo ||
+        block == DetailText || block == HomeValue || block == TargetValue || block == Pid ||
+        block == Version || block == DisplayError || block == BackgroundError ||
+        block == AutomationError || block.Name == "Feedback";
+
     // Use logical children, never template parts, log rows or editable text.
     private void BindLanguage(DependencyObject node, HashSet<DependencyObject> visited)
     {
         if (node == null || !visited.Add(node)) return;
+        if (node == MultiRowsPanel)
+            return;
         BindText(node, AutomationProperties.NameProperty);
         BindText(node, AutomationProperties.HelpTextProperty);
         BindText(node, ToolTipService.ToolTipProperty);
@@ -136,18 +137,14 @@ public sealed partial class StandardWindow
         }
         if (node is ContentControl control)
         {
-            if (control == HudConnect || control == HudToggle) return;
+            if (control == HudConnect || control == HudToggle || control == Launch || control == Stop) return;
             if (control.Content is string) BindText(control, ContentControl.ContentProperty, control is Button);
             else BindLanguage(control.Content as DependencyObject, visited);
         }
         if (node is InfoBar bar)
-        {
             BindLanguage(bar.ActionButton, visited);
-            BindText(bar, InfoBar.TitleProperty, true);
-            BindText(bar, InfoBar.MessageProperty, true);
-        }
-        if (node is TextBlock block && block != HudStatusText && block != HudHotkeyStatus)
-            BindText(block, TextBlock.TextProperty, !string.IsNullOrEmpty(block.Name) && block != PageTitle);
+        if (node is TextBlock block && !IsDynamicRenderText(block))
+            BindText(block, TextBlock.TextProperty, !string.IsNullOrEmpty(block.Name));
         if (node is TextBox input)
         {
             BindText(input, TextBox.HeaderProperty);

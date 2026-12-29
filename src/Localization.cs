@@ -1,9 +1,6 @@
 using System;
 using System.Globalization;
 using System.Collections.Generic;
-#if !DISABLE_XAML_GENERATED_MAIN
-using System.Windows.Forms;
-#endif
 
 namespace PetitPlanetFpsUnlocker
 {
@@ -14,13 +11,8 @@ namespace PetitPlanetFpsUnlocker
         private static readonly Lazy<Dictionary<string,string[]>> Texts =
             new Lazy<Dictionary<string,string[]>>(BuildTable);
         internal static bool UsesSourceLanguage { get { return index == 1; } }
-#if DISABLE_XAML_GENERATED_MAIN
         internal static readonly string[] Tags = { "", "zh-CN", "en", "zh-TW", "ja", "ko" };
         internal static readonly string[] Names = { "跟随系统", "简体中文", "English", "繁體中文", "日本語", "한국어" };
-#else
-        internal static readonly string[] Tags = { "", "zh-CN", "en" };
-        internal static readonly string[] Names = { "跟随系统", "简体中文", "English" };
-#endif
         private static int index = Resolve("", CultureInfo.CurrentUICulture.Name);
 
         internal static int Resolve(string preference, string system)
@@ -30,34 +22,25 @@ namespace PetitPlanetFpsUnlocker
             var tag = (system ?? "").ToLowerInvariant().Split('-');
             if (tag[0] == "zh")
             {
-#if DISABLE_XAML_GENERATED_MAIN
                 if (Array.IndexOf(tag, "hans") >= 0) return 1;
                 if (Array.IndexOf(tag, "hant") >= 0 || Array.IndexOf(tag, "tw") >= 0 ||
                     Array.IndexOf(tag, "hk") >= 0 || Array.IndexOf(tag, "mo") >= 0) return 3;
-#endif
                 return 1;
             }
-#if DISABLE_XAML_GENERATED_MAIN
             if (tag[0] == "ja") return 4;
             if (tag[0] == "ko") return 5;
-#endif
             return 2;
         }
 
         internal static void Use(AppConfig config)
         {
-#if DISABLE_XAML_GENERATED_MAIN
             index = Resolve(config.MainLanguage, CultureInfo.CurrentUICulture.Name);
-#else
-            index = Resolve(config.LiteLanguage, CultureInfo.CurrentUICulture.Name);
-#endif
         }
 
         private static Dictionary<string,string[]> BuildTable()
         {
             var table = new Dictionary<string,string[]>(StringComparer.Ordinal);
             AddEntry Add = table.Add;
-#if DISABLE_XAML_GENERATED_MAIN
             Add("已停止管理，游戏将继续运行。", "Management stopped. The game will continue running.", "已停止管理，遊戲將繼續執行。", "管理を停止しました。ゲームは続行されます。", "관리를 중지했습니다. 게임은 계속 실행됩니다.");
             Add("帧率上限已核对为 {0} FPS", "FPS limit verified at {0} FPS", "影格速率上限已驗證為 {0} FPS", "FPS 上限を {0} FPS で確認しました", "FPS 상한이 {0} FPS로 확인되었습니다");
             Add("后台上限已核对为 {0} FPS", "Background FPS limit verified at {0} FPS", "背景上限已驗證為 {0} FPS", "バックグラウンド上限を {0} FPS で確認しました", "백그라운드 상한이 {0} FPS로 확인되었습니다");
@@ -91,7 +74,7 @@ namespace PetitPlanetFpsUnlocker
             Add("格式异常，已隐藏", "Malformed line; hidden", "格式異常，已隱藏", "形式不正のため非表示にしました", "잘못된 형식의 줄을 숨겼습니다");
             Add("文件过大或已变化，请刷新", "File too large or changed; refresh", "檔案過大或已變更，請重新整理", "ファイルが大きすぎるか変更されました。更新してください", "파일이 너무 크거나 변경되었습니다. 새로 고치세요");
             Add("无法读取，请检查占用或访问权限", "Cannot read log; check locks or permissions", "無法讀取，請檢查佔用或存取權限", "読み込めません。使用状況または権限を確認してください", "읽을 수 없습니다. 잠금 또는 권한을 확인하세요");
-            Add("已结束本次管理，未确认游戏退出，未关闭游戏。", "Management ended. Game exit was not confirmed. The game was not closed.", "已結束管理。未確認遊戲已退出，未關閉遊戲。", "管理を終了しました。ゲームの終了は未確認で、強制終了はしていません。", "관리를 종료했습니다. 게임 종료는 확인되지 않았으며 게임을 닫지 않았습니다.");
+            Add("已结束本次管理，游戏是否退出尚未确认。", "Management ended. Game exit is unconfirmed.", "已結束本次管理，遊戲是否退出尚未確認。", "管理を終了しました。ゲームの終了は未確認です。", "관리를 종료했습니다. 게임 종료 여부는 확인되지 않았습니다.");
             Add("正在停止管理…", "Stopping management…", "正在停止管理…", "管理を停止中…", "관리 중지 중…");
             Add("已请求取消，等待当前操作结束。", "Cancellation requested. Waiting for the current operation.", "已要求取消，正在等待目前操作結束。", "キャンセルを要求しました。処理完了を待っています。", "취소를 요청했습니다. 현재 작업이 끝날 때까지 기다리세요.");
             Add("已取消接管。", "Attach cancelled.", "已取消接管。", "接続をキャンセルしました。", "연결이 취소되었습니다.");
@@ -354,8 +337,9 @@ namespace PetitPlanetFpsUnlocker
             Add("已登记版本", "registered version", "已登記版本", "登録済みバージョン", "등록된 버전");
             Add("未登记版本", "unregistered version", "未登記版本", "未登録バージョン", "미등록 버전");
             Add("特征码已就绪", "signature ready", "特徵碼已就緒", "シグネチャ準備完了", "시그니처 준비됨");
-            Add("游戏界面（实验性）", "Game HUD (Experimental)", "遊戲介面（實驗性）", "ゲーム HUD（実験的）", "게임 HUD(실험적)");
-            Add("显式启用后会向当前受管游戏进程加载实验组件 PetitPlanetHudAgent.dll，仅修改运行时主 HUD 透明度，不改游戏文件，不碰无关进程。工具退出不会改变游戏当前显示状态，新游戏进程默认显示。分项开关与自动补位尚未通过实机验证，当前仅提供整组显隐；使用注入组件可能触发游戏协议风险，请自行评估。", "Explicitly connecting loads the experimental PetitPlanetHudAgent.dll into the managed game process only, adjusting runtime main HUD alpha without modifying game files or touching other processes. Exiting this tool leaves the current HUD state unchanged, and new game processes start shown. Per-element toggles and auto-reflow are unverified and omitted; only whole-group toggle is provided. Using an injected module may carry game-policy risk—use at your own discretion.", "明確啟用後會向目前受管遊戲處理程序載入實驗元件 PetitPlanetHudAgent.dll，僅修改執行期主 HUD 透明度，不修改遊戲檔案，不接觸無關處理程序。工具結束不會改變遊戲目前顯示狀態，新遊戲處理程序預設顯示。分項開關與自動補位尚未通過實機驗證，目前僅提供整組顯隱；使用注入元件可能涉及遊戲協議風險，請自行評估。", "明示的に接続すると、管理中のゲームプロセスのみに実験的モジュール PetitPlanetHudAgent.dll を読み込み、ゲームファイルや他プロセスに触れず実行時のメイン HUD 透明度のみを変更します。ツールを終了してもゲーム内の表示状態は維持され、新規プロセスは既定で表示されます。個別切り替えと自動配置は未検証のため含めておらず、一括表示/非表示のみ提供します。注入モジュールの利用には規約上のリスクがある点をご了承ください。", "명시적으로 연결하면 관리 중인 게임 프로세스에만 실험적 모듈 PetitPlanetHudAgent.dll을 로드하여 게임 파일이나 다른 프로세스를 건드리지 않고 런타임 메인 HUD 투명도만 변경합니다. 도구를 종료해도 게임 내 표시 상태는 유지되며 새 프로세스는 기본으로 표시됩니다. 개별 스위치 및 자동 재배치는 검증되지 않아 제외했으며 전체 전환만 제공합니다. 주입 모듈 사용에는 게임 약관 위험이 따를 수 있으니 신중히 판단하세요.");
+            Add("游戏界面", "Game HUD", "遊戲介面", "ゲーム HUD", "게임 HUD");
+            Add("隐藏或恢复主 HUD。快捷键仅在游戏前台生效，多开时仅控制主实例。", "Hide or restore the main HUD. The shortcut works only when the game is in the foreground, and controls only the primary instance in multi-account mode.", "隱藏或還原主 HUD。快速鍵僅於遊戲前景生效，多開時僅控制主實例。", "メイン HUD を非表示または復元します。ショートカットはゲームが前面にある時のみ有効で、多重起動時はメインインスタンスのみ制御します。", "메인 HUD를 숨기거나 복원합니다. 단축키는 게임이 포그라운드에 있을 때만 작동하며, 다중 실행 시 기본 인스턴스만 제어합니다.");
+            Add("启用时会加载第三方组件，可能带来账号风险。", "Enabling loads a third-party component and may put your account at risk.", "啟用時會載入第三方元件，可能帶來帳號風險。", "有効化するとサードパーティ製コンポーネントを読み込みます。アカウントリスクが伴う場合があります。", "활성화하면 서드파티 구성 요소를 로드하며 계정 위험이 따를 수 있습니다.");
             Add("连接并同步", "Connect & sync", "連線並同步", "接続して同期", "연결 및 동기화");
             Add("重新同步状态", "Resync status", "重新同步狀態", "状態を再同期", "상태 다시 동기화");
             Add("隐藏主 HUD", "Hide main HUD", "隱藏主 HUD", "メイン HUD を隠す", "메인 HUD 숨기기");
@@ -363,7 +347,7 @@ namespace PetitPlanetFpsUnlocker
             Add("恢复显示", "Restore display", "還原顯示", "表示を復元", "표시 복원");
             Add("前台快捷键", "Foreground hotkey", "前景快速鍵", "前面表示ショートカット", "포그라운드 단축키");
             Add("主 HUD 前台快捷键", "Main HUD foreground hotkey", "主 HUD 前景快速鍵", "メイン HUD 前面ショートカット", "메인 HUD 포그라운드 단축키");
-            Add("聚焦后按新快捷键修改，仅游戏前台生效", "Focus and press a new shortcut; active only when the game is foreground", "聚焦後按新快速鍵修改，僅於遊戲前景生效", "フォーカスして新しいキーを押すと変更できます（ゲーム前面時のみ有効）", "포커스 후 새 단축키를 눌러 변경(게임 포그라운드에서만 작동)");
+            Add("聚焦输入框后按新快捷键即可修改。", "Focus the field and press a new shortcut to change.", "聚焦輸入框後按新快速鍵即可修改。", "入力欄にフォーカスして新しいキーを押すと変更できます。", "입력란을 선택한 뒤 새 단축키를 눌러 변경하세요.");
             Add("清除", "Clear", "清除", "クリア", "지우기");
             Add("恢复 F10", "Reset F10", "還原 F10", "F10 に戻す", "F10으로 복원");
             Add("未设置", "Not set", "未設定", "未設定", "설정 안 됨");
@@ -380,7 +364,6 @@ namespace PetitPlanetFpsUnlocker
             Add("模块状态：", "Module: ", "模組狀態：", "モジュール: ", "모듈: ");
             Add("实际 HUD：", "Observed HUD: ", "實際 HUD：", "実測 HUD: ", "실제 HUD: ");
             Add("重写", "rewrites", "重寫", "書換", "재작성");
-            Add("仅游戏前台有效。聚焦输入框后按新快捷键即可修改。", "Game foreground only. Focus the field and press a new shortcut to change.", "僅遊戲前景有效。聚焦輸入框後按新快速鍵即可修改。", "ゲームが前面にある場合のみ有効。入力欄にフォーカスしてキーを押すと変更できます。", "게임 포그라운드에서만 작동합니다. 입력란을 선택한 뒤 새 단축키를 누르세요.");
             Add("请先启动或接管游戏会话。", "Launch or attach to a game session first.", "請先啟動或接管遊戲工作階段。", "先にゲームを起動または接続してください。", "먼저 게임을 실행하거나 연결하세요.");
             Add("未检测到已连接的 HUD 模块。", "No connected HUD module detected.", "未偵測到已連線的 HUD 模組。", "接続済みの HUD モジュールが見つかりません。", "연결된 HUD 모듈을 찾지 못했습니다.");
             Add("缺少有效的 PetitPlanetHudAgent.dll，无法连接游戏界面。", "Valid PetitPlanetHudAgent.dll is missing; cannot connect to the HUD.", "缺少有效的 PetitPlanetHudAgent.dll，無法連線至遊戲介面。", "有効な PetitPlanetHudAgent.dll がなく接続できません。", "유효한 PetitPlanetHudAgent.dll이 없어 연결할 수 없습니다.");
@@ -449,200 +432,71 @@ namespace PetitPlanetFpsUnlocker
             Add("不可读", "unreadable", "無法讀取", "読み取り不可", "읽기 불가");
             Add("缺失", "missing", "缺少", "存在しません", "없음");
             Add("可读", "readable", "可讀取", "読み取り可", "읽기 가능");
-#else
-            Add("已停止管理，游戏将继续运行。", "Management stopped. The game will continue running.");
-            Add("帧率上限已核对为 {0} FPS", "FPS limit verified at {0} FPS");
-            Add("后台上限已核对为 {0} FPS", "Background FPS limit verified at {0} FPS");
-            Add("正在核验游戏 PID {0}", "Verifying game PID {0}");
-            Add("发现游戏 PID {0}，即将验证并接管。可取消自动接管。", "Found game PID {0}; verifying and attaching soon. You can cancel auto attach.");
-            Add("正在等待 PID {0} 加载 UnityPlayer.dll…", "Waiting for PID {0} to load UnityPlayer.dll…");
-            Add("配置已保存，但清理临时备份失败：", "Settings saved, but cleaning up the temp backup failed: ");
-            Add("共享配置发生并发冲突，已停止自动写入，请核对后重新打开。", "Concurrent conflict in shared settings. Auto-save stopped; review copies and reopen.");
-            Add("替换时检测到外部更改，已恢复外部版本为活动配置，未覆盖。当前活动值：", "External change detected during replace; external version restored without overwrite. Active: ");
-            Add("替换时检测到外部更改，恢复后活动文件再次发生变化。当前活动值：", "External change detected during replace; active file changed again after restore. Active: ");
-            Add("替换时检测到外部更改，且活动文件已被第三方再次修改，未回写覆盖。当前活动值：", "External change detected during replace; active file was modified again by another writer and not overwritten. Active: ");
-            Add("替换时检测到外部更改，恢复期间出现第三次并发写入，未再次回写。当前活动值：", "External change detected during replace; a third concurrent write occurred during restore. Not overwritten. Active: ");
-            Add("替换时检测到外部更改，但无法安全恢复外部版本（", "External change detected during replace; could not safely restore external version (");
-            Add("配置创建已执行，但保存后无法核验活动文件，结果待核实。当前活动值：", "Config file creation ran, but post-write verification could not confirm the active file. Outcome pending. Active: ");
-            Add("配置替换已执行，但无法核验原备份，结果待核实。当前活动值：", "Config replacement ran, but the prior backup could not be verified. Outcome pending. Active: ");
-            Add("配置替换已执行，但保存后无法核验活动文件，结果待核实。当前活动值：", "Config replacement ran, but the active file could not be verified afterward. Outcome pending. Active: ");
-            Add("配置替换已执行，但无法核验当前活动文件，结果待核实。当前活动值：", "Config replacement ran, but the current active file could not be verified. Outcome pending. Active: ");
-            Add("配置替换已执行，但恢复后无法核验备份副本，结果待核实。当前活动值：", "Config replacement ran, but the restore backup copy could not be verified. Outcome pending. Active: ");
-            Add("配置替换已执行，但恢复后无法核验活动文件，结果待核实。当前活动值：", "Config replacement ran, but the active file could not be verified after restore. Outcome pending. Active: ");
-            Add("）。当前活动值：", "). Active: ");
-            Add("；原外部版本保存在 ", "; prior external copy: ");
-            Add("；第三次写入保存在 ", "; third write copy: ");
-            Add("；被替换的备份副本保存在 ", "; displaced backup copy: ");
-            Add("；本次编辑保存在 ", "; your edit copy: ");
-            Add("；本次编辑副本写入失败", "; failed to save your edit copy");
-            Add("。已停止自动写入，请核对后重新打开。", ". Auto-save stopped; review copies and reopen.");
-            Add("已结束本次管理，未确认游戏退出，未关闭游戏。", "Management ended. Game exit was not confirmed. The game was not closed.");
-            Add("正在停止管理…", "Stopping management…");
-            Add("已请求取消，等待当前操作结束。", "Cancellation requested. Waiting for the current operation.");
-            Add("已取消接管。", "Attach cancelled.");
-            Add("未找到运行中的游戏。", "No running game found.");
-            Add("游戏已经在运行中，可以实时修改目标帧率。", "The game is running. You can adjust the FPS target now.");
-            Add("接管不支持独占全屏，请先在显示设置中更改模式。", "Change the display mode before attaching. Exclusive fullscreen is unsupported.");
-            Add("等待游戏模块超时或权限不足，请手动接管。", "Game module timed out or access was denied. Attach manually.");
-            Add("自动检查正在进行，请稍后操作。", "An automatic check is in progress. Try again shortly.");
-            Add("正在核验安装路径或进程，请稍后再试。", "Verifying installation path or process. Try again later.");
-            Add("会话尚未完成清理，请稍后重试。", "Session cleanup is still running. Try again later.");
-            Add("停止超时，请等待现有会话清理。", "Stop timed out. Wait for session cleanup.");
-            Add("停止超时，后台清理尚未完成。请稍后再次退出。", "Stop timed out. Background cleanup continues. Try exiting later.");
-            Add("取消操作超时，仍在等待清理。请稍后再次退出。", "Cancellation timed out. Wait for cleanup before exiting again.");
-            Add("另存本次设置并退出？选择“否”返回编辑。", "Save a copy and quit? Choose No to keep editing.");
-            Add("接管游戏", "Attach to game");
-            Add("游戏已启动，是否接管？ PID ", "Attach to the running game? PID ");
-            Add("核实签名", "Verify signatures");
-            Add("仅在信任这两个文件时确认接管。", "Confirm only if you trust both files.");
-            Add("数字签名状态确认", "Confirm digital signature status");
-            Add("已取消启动未确认数字签名状态的程序。", "Launch cancelled because the signature was not confirmed.");
-            Add("config.ini 中包含异常项，已保留有效配置并对异常项恢复默认值。", "Invalid settings in config.ini were reset. Valid settings were kept.");
-            Add(" 已保留原配置备份。", " Original settings backed up.");
-            Add("保存共享配置失败：", "Could not save shared settings. ");
-            Add("窗口调整失败：", "Window adjustment failed. ");
-            Add("显示设置未应用：", "Display settings were not applied. ");
-            Add("未找到可管理的游戏窗口。", "No manageable game window found.");
-            Add("无法打开 GitHub，请检查默认浏览器。", "Cannot open GitHub. Check your default browser.");
-            Add("说明：仅当您确认 PetitPlanet.exe 与 UnityPlayer.dll 均为可信原版文件时选择“是”继续（此确认仅对本次启动有效，不会写入配置文件，且不会跳过 PE、特征码、初始值及内存边界校验）。", "Choose Yes only if both PetitPlanet.exe and UnityPlayer.dll are trusted originals. This launch-only confirmation is never saved. PE, pattern, initial value and memory bounds checks still apply.");
-            Add("语言", "Language");
-            Add("跟随系统", "System default");
-            Add("配置冲突", "Settings conflict");
-            Add("配置未保存", "Settings not saved");
-            Add("保存配置失败。", "Could not save settings.");
-            Add("启动并解锁", "Launch & unlock");
-            Add("接管已运行游戏", "Attach");
-            Add("自动接管", "Auto attach");
-            Add("显示配置恢复", "Restore display settings");
-            Add("重新识别路径", "Detect path");
-            Add("未识别到通过验证的安装路径，请手动浏览。", "No verified install path found. Browse for the game.");
-            Add("已识别并验证游戏安装路径。", "Game path verified.");
-            Add("请输入 1–1000 的整数，按 Esc 取消。", "Enter 1–1000. Esc cancels.");
-            Add("等待启动器启动游戏…", "Waiting for the launcher…");
-            Add("已关闭自动接管。", "Auto attach off.");
-            Add("显示主窗口", "Show window");
-            Add("快捷切换帧率", "Quick FPS");
-            Add("退出程序", "Exit");
-            Add("目标帧率，1 至 1000", "Target FPS, 1 to 1000");
-            Add("取消", "Cancel");
-            Add("正在清理", "Cleaning up");
-            Add("正在停止…", "Stopping…");
-            Add("操作处理中…", "Working…");
-            Add("停止管理", "Stop");
-            Add("已接管", "Attached");
-            Add("已启动", "Launched");
-            Add("监控中", "Monitoring");
-            Add("核验中", "Checking");
-            Add("指定尺寸和刷新率", "Set size and refresh rate");
-            Add("（主） ", " (primary) ");
-            Add("目标显示器", "Display");
-            Add("保持原样", "Unchanged");
-            Add("窗口 · 自动居中", "Windowed · centered");
-            Add("无边框窗口 · 自动居中", "Borderless window · centered");
-            Add("无边框全屏", "Borderless full screen");
-            Add("独占全屏请求 · 仅启动时", "Request exclusive full screen at launch");
-            Add("窗口模式", "Window mode");
-            Add("当前模式", "Current");
-            Add("低于正常", "Below normal");
-            Add("保持原优先级", "Unchanged");
-            Add("高于正常", "Above normal");
-            Add("进程优先级", "Priority");
-            Add("后台帧率", "Background FPS");
-            Add("宽度", "Width");
-            Add("高度", "Height");
-            Add("刷新率", "Refresh rate");
-            Add("请填写整数。宽 640–32768，高 480–32768，Hz 2–2000，后台帧率 1–1000。", "Use integers. Width 640–32768, height 480–32768, Hz 2–2000, background FPS 1–1000.");
-            Add("提示", "Notice");
-            Add("错误", "Error");
-            Add("启动失败", "Launch failed");
-            Add("未知错误", "Unknown error");
-            Add("隔离测试 · 不操作游戏", "Offline test · no game access");
-            Add("已取消输入。", "Edit canceled.");
-            Add("已接受新的目标帧率。", "Target FPS updated.");
-            Add("设置超出允许范围。", "Settings out of range.");
-            Add("显示器已断开，请重新打开设置并选择。", "Display disconnected. Reopen settings and select a display.");
-            Add("不支持此显示模式，请检查尺寸和刷新率。", "Unsupported mode. Check the size and refresh rate.");
-            Add("请选择窗口或独占模式，或允许临时切换系统显示模式。", "Choose windowed or exclusive mode, or allow temporary display changes.");
-            Add("共享配置已从外部更改，未覆盖。可保留编辑或另存副本后重新打开。", "Shared settings changed elsewhere. Nothing was overwritten. Keep your edits or save a copy and reopen.");
-            Add("写入期间共享配置已变化，未覆盖。", "Settings changed during save. Nothing was overwritten.");
-            Add("无法确认或唤醒已有实例，请检查系统托盘及两次启动的权限。", "Unable to check or activate a running instance. Check the system tray and both launch permissions.");
-            Add("增加 1 FPS", "Increase by 1 FPS");
-            Add("减少 1 FPS", "Decrease by 1 FPS");
-            Add("恢复未完成，已保留记录。", "Recovery incomplete. Record retained. ");
-            Add("原显示器已断开，请重新连接原屏后重开工具。", "Reconnect the original display and restart this app.");
-            Add("显示模式已更改，保留当前桌面。请核对显示设置，确认后再恢复原模式并重开工具。", "Display mode changed. Current desktop preserved. Verify the settings before restoring the original mode and reopening the app.");
-            Add("旧游戏仍在运行或无法确认已退出，请退出旧游戏后重开工具。", "The previous game may still be running. Exit it and reopen this app.");
-            Add("请核对原显示器、显示模式及记录访问权限后重开工具。", "Check the original display, its mode and access to recovery data, then reopen the app.");
-            Add("恢复记录损坏或不可读。请备份 %LOCALAPPDATA%\\PetitPlanetFpsUnlocker\\display-recovery.dat 并反馈。", "Recovery data is corrupt or unreadable. Back up %LOCALAPPDATA%\\PetitPlanetFpsUnlocker\\display-recovery.dat and report this issue.");
-            Add("记录未解决前，显示、窗口或优先级调整可能无法应用。帧率监控状态请查看当前会话。", "Display, window and priority changes may be blocked until recovery. Check the session for FPS monitoring status.");
-            Add("已清理上次会话并核对原显示配置。", "Previous session cleaned up. Display settings verified.");
-            Add("游戏进程已创建，工具未接管。若游戏仍在运行，可选择‘接管已运行游戏’。", "Game process created but not attached. If the game is running, select Attach.");
-            Add("使用提示：请在游戏「设置 → 图像」中关闭垂直同步，再启动或接管游戏。", "Turn off VSync in Settings → Graphics before launching or attaching.");
-            Add("点关闭按钮时隐藏到托盘", "Hide in tray on close");
-            Add("接管或停止管理", "Attach or stop");
-            Add("游戏主程序路径（PetitPlanet.exe）：", "Game path (PetitPlanet.exe)");
-            Add("浏览...", "Browse...");
-            Add("目标帧率设置（游戏运行中也可实时调整）", "Target FPS (adjustable during play)");
-            Add("显示与自动化", "Settings");
-            Add("设置将在下次启动或接管时应用。", "Settings apply on next launch or attach.");
-            Add("可选启动参数：", "Launch options");
-            Add("启动游戏后自动最小化到系统托盘", "Minimize to tray on launch");
-            Add("启动《星布谷地》并解锁帧率", "Launch PetitPlanet and unlock FPS");
-            Add("状态：就绪", "Status: Ready");
-            Add("引擎信息：等待选择游戏路径...", "Engine: Waiting for a game path…");
-            Add("状态：未启动", "Status: Idle");
-            Add("启动游戏并解锁", "Launch and unlock");
-            Add("目标帧率设置（当前：{0} FPS，游戏运行中可实时调整）", "Target: {0} FPS (adjustable during play)");
-            Add("目标 {0} FPS", "Target: {0} FPS");
-            Add("，不可见时上限 {0} FPS", ", hidden limit {0} FPS");
-            Add("，上次核验 {0} FPS。", ", last verified {0} FPS.");
-            Add("，等待核验。", ", awaiting verification.");
-            Add("保存配置失败：", "Could not save settings. ");
-            Add("本次设置已另存到配置目录：", "Saved a copy to the settings folder: ");
-            Add("已应用所选设置。", "Selected settings applied.");
-            Add("优先级调整失败或不受支持，帧率监控继续。", "Priority adjustment failed or is unsupported. FPS monitoring continues.");
-            Add("优先级调整失败或不受支持，帧率监控继续。已保留配置，将在下次启动或接管时重试。", "Priority adjustment failed or is unsupported. FPS monitoring continues. Your setting is saved and will retry on the next launch or attach.");
-            Add("已请求 Unity 独占全屏，实际模式需在游戏中确认。", "Requested Unity exclusive full screen. Verify the active mode in the game.");
-            Add("游戏主程序 (PetitPlanet.exe)|PetitPlanet.exe|可执行文件 (*.exe)|*.exe", "PetitPlanet executable (PetitPlanet.exe)|PetitPlanet.exe|Executables (*.exe)|*.exe");
-            Add("引擎信息：首次使用请点击右上角「浏览...」选择 PetitPlanet.exe", "Engine: Click Browse to choose PetitPlanet.exe.");
-            Add("引擎信息：路径包含非法字符，请重新选择 PetitPlanet.exe", "Engine: Invalid path. Choose PetitPlanet.exe again.");
-            Add("引擎信息：正在检查游戏引擎与特征码...", "Engine: Checking the game engine and signature…");
-            Add("选择《星布谷地》主程序 PetitPlanet.exe", "Choose PetitPlanet.exe");
-            Add("无效输入，未保存，已恢复原值。", "Invalid input. Previous value restored.");
-            Add("结束本次管理", "End session");
-            Add("重新监控当前游戏", "Resume monitoring");
-            Add("监控已停止，可结束本次管理", "Monitoring stopped. End this session.");
-            Add("显示与优先级：", "Display and priority: ");
-            Add("状态：", "Status: ");
-            Add("已最小化到系统托盘，双击恢复窗口或右键快捷切换帧率。", "Minimized to tray. Double-click to restore or right-click to change FPS.");
-            Add("请输入有效整数或按 Esc 取消输入，再退出。", "Enter a valid integer or press Esc to cancel before exiting.");
-            Add("另存副本", "Save a copy");
-            Add("临时切换系统显示模式，结束管理时恢复", "Temporarily change display mode and restore on stop");
-            Add("游戏不可见时降至", "While hidden, use");
-            Add("游戏退出并完成恢复后关闭解锁器", "Close after game exit and restoration");
-            Add("另存草稿", "Save copy");
-            Add("显示与自动化 · 下次启动或接管时应用", "Settings · Applies on next launch or attach");
-            Add("最小化、隐藏或完全遮挡时才降帧，部分可见不降帧。", "Only lowers FPS when minimized, hidden or fully covered.");
-            Add("FPS，重新可见时恢复目标值", "FPS. Restore when visible.");
-            Add("保存", "Save");
-            Add("请输入范围内的整数，或取消更改。", "Enter an integer in range or cancel.");
-            Add("不可见时降低帧率", "Lower FPS when hidden");
-            Add("仅向 Unity 请求独占模式，实际结果需在游戏中核实。接管时无法切换独占模式。", "Check exclusive mode in the game. Unity only receives a request. Exclusive mode is unavailable when attaching.");
-            Add("窗口会限制在目标工作区内。仅勾选系统显示模式时切换桌面分辨率和刷新率。", "Window size is limited to the work area. Desktop resolution and refresh rate only change if enabled.");
-            Add(" 可继续编辑、重试或另存草稿。", " Keep editing, retry or save a copy.");
-            Add("精确输入", "Exact FPS");
-            Add("PetitPlanetFpsUnlocker 已在运行中，请检查右下角系统托盘图标。", "PetitPlanetFpsUnlocker is already running. Check the system tray.");
-            Add("程序发生未预期异常：", "Unexpected error: ");
-            Add("程序遇到严重错误即将退出：", "Fatal error. The application will exit: ");
-            Add("引擎信息：", "Engine: ");
-            Add("已登记版本", "registered version");
-            Add("未登记版本", "unregistered version");
-            Add("特征码已就绪", "signature ready");
-#endif
+            Add("PID {0}：正在初始化；目标 {1} FPS。", "PID {0}: initializing; target {1} FPS.", "PID {0}：正在初始化；目標 {1} FPS。", "PID {0}: 初期化中、目標 {1} FPS。", "PID {0}: 초기화 중, 목표 {1} FPS.");
+            Add("PID {0}：运行中，已核验上限 {1} FPS，目标 {2} FPS。", "PID {0}: running, verified limit {1} FPS, target {2} FPS.", "PID {0}：執行中，已驗證上限 {1} FPS，目標 {2} FPS。", "PID {0}: 実行中、確認済み上限 {1} FPS、目標 {2} FPS。", "PID {0}: 실행 중, 확인된 상한 {1} FPS, 목표 {2} FPS.");
+            Add("PID {0}：运行中，已核验上限 {1} FPS，目标输入待确认。", "PID {0}: running, verified limit {1} FPS, target input pending.", "PID {0}：執行中，已驗證上限 {1} FPS，目標輸入待確認。", "PID {0}: 実行中、確認済み上限 {1} FPS、目標値の入力を確認してください。", "PID {0}: 실행 중, 확인된 상한 {1} FPS, 목표 입력 확인 대기.");
+            Add("多账号多开", "Multi-account", "多帳號多開", "マルチアカウント多重起動", "다계정 다중 실행");
+            Add("使用不同账号启动多个客户端，可分别调整帧率或关闭。多开时不支持接管已运行的游戏。", "Launch multiple clients with different accounts, and adjust FPS or close each separately. Attaching to a running game is not supported in this mode.", "使用不同帳號啟動多個用戶端，可分別調整影格速率或關閉。多開時不支援接管已執行的遊戲。", "別々のアカウントで複数クライアントを起動し、個別にフレームレート調整や終了ができます。多重起動中は実行中のゲームの引き継ぎに非対応です。", "서로 다른 계정으로 여러 클라이언트를 실행하고 개별적으로 프레임 속도를 조정하거나 닫을 수 있습니다. 다중 실행 중에는 실행 중인 게임 연결을 지원하지 않습니다.");
+            Add("同一账号重复登录会被强制下线。使用第三方组件可能带来账号风险。", "Signing into the same account twice forces a logout. Using third-party components may put your account at risk.", "同一帳號重複登入會被強制下線。使用第三方元件可能帶來帳號風險。", "同じアカウントで重複ログインすると強制ログアウトされます。サードパーティ製コンポーネントの使用にはアカウントリスクが伴う場合があります。", "같은 계정으로 중복 로그인하면 강제 로그아웃됩니다. 서드파티 구성 요소 사용에는 계정 위험이 따를 수 있습니다.");
+            Add("多开启动失败", "Multi-instance launch failed", "多開啟動失敗", "多重起動の開始に失敗しました", "다중 실행 시작 실패");
+            Add("多开启动未完成。", "Multi-instance launch did not complete.", "多開啟動未完成。", "多重起動の開始が完了しませんでした。", "다중 실행 시작이 완료되지 않았습니다.");
+            Add("无法加载多开组件，请检查安装文件是否完整。", "Cannot load the multi-instance component. Check your installation.", "無法載入多開元件，請檢查安裝檔案是否完整。", "多重起動用のコンポーネントを読み込めません。インストール内容を確認してください。", "다중 실행 구성 요소를 불러올 수 없습니다. 설치 파일을 확인하세요.");
+            Add("多开初始化超时，请检查客户端状态后重试。", "Multi-instance initialization timed out. Check the game clients before retrying.", "多開初始化逾時，請檢查用戶端狀態後重試。", "多重起動の初期化がタイムアウトしました。クライアントの状態を確認してから再試行してください。", "다중 실행 초기화 시간이 초과되었습니다. 클라이언트 상태를 확인하고 다시 시도하세요.");
+            Add("多开初始化失败，请检查权限和客户端状态后重试。", "Multi-instance initialization failed. Check permissions and the game clients before retrying.", "多開初始化失敗，請檢查權限和用戶端狀態後重試。", "多重起動の初期化に失敗しました。権限とクライアントの状態を確認してから再試行してください。", "다중 실행 초기화에 실패했습니다. 권한과 클라이언트 상태를 확인하고 다시 시도하세요.");
+            Add("多开已关闭", "Multi-instance is off", "多開已關閉", "多重起動はオフです", "다중 실행 꺼짐");
+            Add("多开已就绪（{0} 个客户端）", "Multi-instance ready ({0} clients)", "多開已就緒（{0} 個用戶端）", "多重起動の準備完了（{0} クライアント）", "다중 실행 준비 완료(클라이언트 {0}개)");
+            Add("多开已开启：存在监控异常的实例，可关闭或结束管理后重试。", "Multi-instance is on: an instance has a monitoring error. Close it or end management to try again.", "多開已開啟：存在監控異常的實例，可關閉或結束管理後重試。", "多重起動はオンです。監視エラーのインスタンスがあります。終了するか管理を終了してから再試行してください。", "다중 실행이 켜져 있습니다. 모니터링 오류 인스턴스가 있습니다. 닫거나 관리를 종료한 후 다시 시도하세요.");
+            Add("多开已开启：当前 {0} 个实例由工具管理（配置 {1} 个）。每个实例的帧率目标独立，可单独调整或关闭。", "Multi-instance is on: {0} instances are currently managed (configured: {1}). Each instance has an independent FPS target and can be tuned or closed separately.", "多開已開啟：目前 {0} 個實例由工具管理（設定 {1} 個）。每個實例的幀率目標獨立，可個別調整或關閉。", "多重起動はオンです。現在 {0} 個のインスタンスを管理中（設定 {1} 個）。各インスタンスの FPS 目標は独立しており、個別に調整・終了できます。", "다중 실행이 켜져 있습니다. 현재 인스턴스 {0}개를 관리 중입니다(설정 {1}개). 각 인스턴스의 FPS 목표는 독립적이며 개별 조정하거나 닫을 수 있습니다.");
+            Add("多开已开启：正在启动 {0} 个实例，请稍候…", "Multi-instance is on: starting {0} instances, please wait…", "多開已開啟：正在啟動 {0} 個實例，請稍候…", "多重起動はオンです。{0} 個のインスタンスを起動中です。しばらくお待ちください…", "다중 실행이 켜져 있습니다. 인스턴스 {0}개를 시작하는 중입니다. 잠시 기다려 주세요…");
+            Add("多开已开启：点击「启动并解锁」将依次拉起 {0} 个客户端。", "Multi-instance is on: Launch & unlock will start {0} clients in sequence.", "多開已開啟：點擊「啟動並解鎖」將依次啟動 {0} 個用戶端。", "多重起動はオンです。「起動して解除」を押すと {0} 個のクライアントを順に起動します。", "다중 실행이 켜져 있습니다. '실행 및 해제'를 누르면 클라이언트 {0}개를 순서대로 시작합니다.");
+            Add("多开：{0}/{1} 个实例受管", "Multi: {0}/{1} instances managed", "多開：{0}/{1} 個實例受管理", "多重起動: {0}/{1} インスタンスを管理中", "다중 실행: 인스턴스 {0}/{1}개 관리 중");
+            Add("多开：存在需处理的实例", "Multi: an instance needs attention", "多開：存在需處理的實例", "多重起動: 対応が必要なインスタンスがあります", "다중 실행: 처리할 인스턴스가 있습니다");
+            Add("多开：正在启动 {0} 个实例…", "Multi: starting {0} instances…", "多開：正在啟動 {0} 個實例…", "多重起動: {0} 個のインスタンスを起動中…", "다중 실행: 인스턴스 {0}개 시작 중…");
+            Add("正在启动多开实例 {0}/{1}…", "Starting multi-instance client {0}/{1}…", "正在啟動多開實例 {0}/{1}…", "多重起動インスタンス {0}/{1} を起動中…", "다중 실행 인스턴스 {0}/{1} 시작 중…");
+            Add("已确认退出 {0} 个，关闭失败 {1} 个，待确认 {2} 个（其中已请求 {3} 个）。未处理归属不明的进程。", "Confirmed exited: {0}, failed: {1}, pending: {2} (requested: {3}). Processes with unverified ownership were left untouched.", "已確認退出 {0} 個，關閉失敗 {1} 個，待確認 {2} 個（其中已要求 {3} 個）。未處理歸屬不明的處理程序。", "終了確認 {0} 件、終了失敗 {1} 件、確認待ち {2} 件（うち要求済み {3} 件）。所有権が不明なプロセスは処理していません。", "종료 확인 {0}개, 종료 실패 {1}개, 확인 대기 {2}개(요청됨 {3}개). 소유가 불분명한 프로세스는 처리하지 않았습니다.");
+            Add("已停止管理（游戏可能仍在运行）。", "Management stopped (the game may still be running).", "已停止管理（遊戲可能仍在執行）。", "管理を停止しました（ゲームはまだ実行中の可能性があります）。", "관리를 중지했습니다(게임이 아직 실행 중일 수 있음).");
+            Add("已关闭", "Off", "已關閉", "オフ", "꺼짐");
+            Add("已开启", "On", "已開啟", "オン", "켜짐");
+            Add("已有实例正在运行或等待处理，请先关闭现有实例。", "Instances are already running or need attention. Close the existing instances first.", "已有實例正在執行或等待處理，請先關閉現有實例。", "実行中または対応待ちのインスタンスがあります。既存のインスタンスを先に閉じてください。", "이미 실행 중이거나 처리가 필요한 인스턴스가 있습니다. 기존 인스턴스를 먼저 닫으세요.");
+            Add("已退出。", "Exited.", "已退出。", "終了しました。", "종료되었습니다.");
+            Add("未启动。", "Not started.", "未啟動。", "未起動。", "시작되지 않음.");
+            Add("未启动。启动时将使用 {0} FPS。", "Not started. It will start at {0} FPS.", "未啟動。啟動時將使用 {0} FPS。", "未起動。起動時は {0} FPS を使用します。", "시작되지 않음. 시작 시 {0} FPS를 사용합니다.");
+            Add("正在启动…", "Starting…", "正在啟動…", "起動中…", "시작 중…");
+            Add("每次启动数量", "Clients per launch", "每次啟動數量", "起動ごとのクライアント数", "실행당 클라이언트 수");
+            Add("监控异常，已停止帧率写入；可关闭该实例或结束管理。", "Monitoring error; FPS writes stopped. Close this instance or end management.", "監控異常，已停止影格速率寫入；可關閉該實例或結束管理。", "監視エラーのため FPS の書き込みを停止しました。このインスタンスを終了するか管理を終了できます。", "모니터링 오류로 FPS 쓰기를 중지했습니다. 이 인스턴스를 닫거나 관리를 종료할 수 있습니다.");
+            Add("实例运行期间不可更改多开设置。", "Multi-instance setting cannot be changed while instances are active.", "實例執行期間不可變更多開設定。", "インスタンスの実行中は多重起動設定を変更できません。", "인스턴스 실행 중에는 다중 실행 설정을 변경할 수 없습니다.");
+            Add("实例运行期间不可更改多开数量。", "Client count cannot be changed while instances are active.", "實例執行期間不可變更多開數量。", "インスタンスの実行中は起動数を変更できません。", "인스턴스 실행 중에는 클라이언트 수를 변경할 수 없습니다.");
+            Add("正在关闭实例 {0}…", "Closing instance {0}…", "正在關閉實例 {0}…", "インスタンス {0} を終了中…", "인스턴스 {0} 닫는 중…");
+            Add("正在关闭全部实例…", "Closing all instances…", "正在關閉全部實例…", "すべてのインスタンスを終了中…", "모든 인스턴스 닫는 중…");
+            Add("正在停止操作，请稍后再退出。", "A stop operation is in progress. Try exiting again shortly.", "正在停止操作，請稍後再結束。", "停止処理中です。完了してからもう一度終了してください。", "중지 작업이 진행 중입니다. 잠시 후 다시 종료하세요.");
+            Add("设定帧率", "Set FPS", "設定幀率", "FPS を設定", "FPS 설정");
+            Add("关闭此实例", "Close this instance", "關閉此實例", "このインスタンスを終了", "이 인스턴스 닫기");
+            Add("全部关闭", "Close all", "全部關閉", "すべて終了", "모두 닫기");
+            Add("实例 {0}", "Instance {0}", "實例 {0}", "インスタンス {0}", "인스턴스 {0}");
+            Add("实例 {0}：", "Instance {0}: ", "實例 {0}：", "インスタンス {0}: ", "인스턴스 {0}: ");
+            Add("实例 {0}（主实例）", "Instance {0} (primary)", "實例 {0}（主實例）", "インスタンス {0}（メイン）", "인스턴스 {0}(기본)");
+            Add("实例 {0} 目标帧率", "Instance {0} target FPS", "實例 {0} 目標幀率", "インスタンス {0} の目標 FPS", "인스턴스 {0} 목표 FPS");
+            Add("实例 {0} 设定帧率", "Set FPS for instance {0}", "設定實例 {0} 幀率", "インスタンス {0} の FPS を設定", "인스턴스 {0} FPS 설정");
+            Add("实例 {0} 关闭此实例", "Close instance {0}", "關閉實例 {0}", "インスタンス {0} を終了", "인스턴스 {0} 닫기");
+            Add("实例 {0} 结束管理", "End management for instance {0}", "結束實例 {0} 管理", "インスタンス {0} の管理を終了", "인스턴스 {0} 관리 종료");
+            Add("已取消多开启动", "Multi-instance launch cancelled", "已取消多開啟動", "多重起動をキャンセルしました", "다중 실행 시작 취소됨");
+            Add("已取消多开启动。", "Multi-instance launch cancelled.", "已取消多開啟動。", "多重起動の開始をキャンセルしました。", "다중 실행 시작을 취소했습니다.");
+            Add("游戏已退出，等待下次启动。", "Game exited. Waiting for the next launch.", "遊戲已結束，等待下次啟動。", "ゲームが終了しました。次回の起動を待機しています。", "게임이 종료되었습니다. 다음 실행을 기다립니다.");
+            Add("已取消启动。", "Launch cancelled.", "已取消啟動。", "起動をキャンセルしました。", "실행이 취소되었습니다.");
+            Add("启动失败。", "Launch failed.", "啟動失敗。", "起動に失敗しました。", "실행에 실패했습니다.");
+            Add("接管失败。", "Attach failed.", "接管失敗。", "接続に失敗しました。", "연결에 실패했습니다.");
+            Add("重新监控失败。", "Failed to resume monitoring.", "重新監控失敗。", "監視の再開に失敗しました。", "모니터링 재개에 실패했습니다.");
+            Add("路径无效。", "Invalid path.", "路徑無效。", "パスが無効です。", "경로가 올바르지 않습니다.");
+            Add("显示设置无效。", "Invalid display settings.", "顯示設定無效。", "表示設定が無効です。", "디스플레이 설정이 올바르지 않습니다.");
+            Add("写入帧率后回读不一致，已停止监控。", "FPS readback mismatch after write; monitoring stopped.", "寫入影格速率後回讀不一致，已停止監控。", "FPS 書き込み後の読み戻しが一致しないため監視を停止しました。", "FPS 쓰기 후 검증 값이 일치하지 않아 모니터링을 중지했습니다.");
+            Add("HUD 管道服务端进程身份不匹配，已拒绝连接。", "HUD pipe server process identity mismatch; connection rejected.", "HUD 管道伺服器處理程序身分不符，已拒絕連線。", "HUD パイプの接続先プロセス識別情報が一致しないため拒否しました。", "HUD 파이프 서버 프로세스 신원이 일치하지 않아 연결을 거부했습니다.");
+            Add("替换时检测到外部更改，但恢复后无法核验目标文件，已停止覆盖。", "External edit detected during replace; target file could not be verified after restore. Overwrite stopped.", "取代時偵測到外部變更，但還原後無法驗證目標檔案，已停止覆寫。", "置換中に外部変更を検出しましたが復元後の対象ファイルを確認できないため上書きを停止しました。", "교체 중 외부 변경이 감지되었으나 복원 후 대상 파일을 확인할 수 없어 덮어쓰기를 중단했습니다.");
+            Add("写入期间 HUD 配置出现并发冲突，已停止覆盖并保留副本。", "Concurrent edit conflict while saving HUD config. Overwrite stopped and copy preserved.", "寫入期間 HUD 設定發生並行衝突，已停止覆寫並保留複本。", "HUD 設定の保存中に競合が発生しました。上書きを停止しコピーを保持しました。", "HUD 설정 저장 중 동시 편집 충돌이 발생해 덮어쓰기를 중단하고 사본을 보존했습니다.");
+            Add("错误：", "Error: ", "錯誤：", "エラー: ", "오류: ");
             return table;
         }
 
-        private static readonly string[] DynamicLabels = { "游戏已启动，是否接管？ PID ", "保存共享配置失败：", "保存配置失败：", "配置已保存，但清理临时备份失败：", "本次设置已另存到配置目录：", "已存在内容相同的可用副本：", "先前的冲突副本仍保留：", "窗口调整失败：", "显示设置未应用：", "显示与优先级：" };
+        private static readonly string[] DynamicLabels = { "游戏已启动，是否接管？ PID ", "保存共享配置失败：", "保存配置失败：", "配置已保存，但清理临时备份失败：", "本次设置已另存到配置目录：", "已存在内容相同的可用副本：", "先前的冲突副本仍保留：", "窗口调整失败：", "显示设置未应用：", "显示与优先级：", "错误：" };
 
         private static bool TryTranslateTemplate(string key, out string translated)
         {
@@ -749,44 +603,46 @@ namespace PetitPlanetFpsUnlocker
             return key;
         }
 
+        private static readonly string[] ConflictPrefixes = {
+            "替换时检测到外部更改，已恢复外部版本为活动配置，未覆盖。当前活动值：",
+            "替换时检测到外部更改，恢复后活动文件再次发生变化。当前活动值：",
+            "替换时检测到外部更改，且活动文件已被第三方再次修改，未回写覆盖。当前活动值：",
+            "替换时检测到外部更改，恢复期间出现第三次并发写入，未再次回写。当前活动值：",
+            "替换时检测到外部更改，但无法安全恢复外部版本（",
+            "配置创建已执行，但保存后无法核验活动文件，结果待核实。当前活动值：",
+            "配置替换已执行，但无法核验原备份，结果待核实。当前活动值：",
+            "配置替换已执行，但保存后无法核验活动文件，结果待核实。当前活动值：",
+            "配置替换已执行，但无法核验当前活动文件，结果待核实。当前活动值：",
+            "配置替换已执行，但恢复后无法核验备份副本，结果待核实。当前活动值：",
+            "配置替换已执行，但恢复后无法核验活动文件，结果待核实。当前活动值："
+        };
+
+        private static readonly string[] ConflictTokens = {
+            "）。当前活动值：",
+            "；原外部版本保存在 ",
+            "；第三次写入保存在 ",
+            "；被替换的备份副本保存在 ",
+            "；本次编辑保存在 ",
+            "；本次编辑副本写入失败",
+            "。已停止自动写入，请核对后重新打开。"
+        };
+
         private static bool TryTranslateConflict(string key, out string translated)
         {
             translated = null;
-            string[] prefixes = {
-                "替换时检测到外部更改，已恢复外部版本为活动配置，未覆盖。当前活动值：",
-                "替换时检测到外部更改，恢复后活动文件再次发生变化。当前活动值：",
-                "替换时检测到外部更改，且活动文件已被第三方再次修改，未回写覆盖。当前活动值：",
-                "替换时检测到外部更改，恢复期间出现第三次并发写入，未再次回写。当前活动值：",
-                "替换时检测到外部更改，但无法安全恢复外部版本（",
-                "配置创建已执行，但保存后无法核验活动文件，结果待核实。当前活动值：",
-                "配置替换已执行，但无法核验原备份，结果待核实。当前活动值：",
-                "配置替换已执行，但保存后无法核验活动文件，结果待核实。当前活动值：",
-                "配置替换已执行，但无法核验当前活动文件，结果待核实。当前活动值：",
-                "配置替换已执行，但恢复后无法核验备份副本，结果待核实。当前活动值：",
-                "配置替换已执行，但恢复后无法核验活动文件，结果待核实。当前活动值："
-            };
             string matchedPrefix = null;
-            for (int i = 0; i < prefixes.Length; i++)
+            for (int i = 0; i < ConflictPrefixes.Length; i++)
             {
-                if (key.StartsWith(prefixes[i], StringComparison.Ordinal))
+                if (key.StartsWith(ConflictPrefixes[i], StringComparison.Ordinal))
                 {
-                    matchedPrefix = prefixes[i];
+                    matchedPrefix = ConflictPrefixes[i];
                     break;
                 }
             }
             if (matchedPrefix == null) return false;
             string result = T(matchedPrefix) + key.Substring(matchedPrefix.Length);
-            string[] tokens = {
-                "）。当前活动值：",
-                "；原外部版本保存在 ",
-                "；第三次写入保存在 ",
-                "；被替换的备份副本保存在 ",
-                "；本次编辑保存在 ",
-                "；本次编辑副本写入失败",
-                "。已停止自动写入，请核对后重新打开。"
-            };
-            for (int i = 0; i < tokens.Length; i++)
-                result = result.Replace(tokens[i], T(tokens[i]));
+            for (int i = 0; i < ConflictTokens.Length; i++)
+                result = result.Replace(ConflictTokens[i], T(ConflictTokens[i]));
             translated = result;
             return true;
         }
@@ -819,62 +675,6 @@ namespace PetitPlanetFpsUnlocker
             };
         }
 
-#if !DISABLE_XAML_GENERATED_MAIN
-        internal static Action MenuLabels(ContextMenuStrip menu)
-        {
-            Action update = delegate { };
-            foreach (ToolStripItem item in menu.Items)
-            {
-                var refresh = Label(() => item.Text, text => item.Text = text);
-                item.TextChanged += delegate { refresh(); };
-                update += refresh;
-            }
-            return update;
-        }
-        internal static Action Bind(Control root, ToolTip tips)
-        {
-            Action update = delegate { };
-            if (root is ButtonBase || root is Label || root is GroupBox || root is Form)
-            {
-                var refresh = Label(() => root.Text, text => root.Text = text);
-                root.TextChanged += delegate { refresh(); };
-                update += refresh;
-            }
-            if (!string.IsNullOrEmpty(root.AccessibleName))
-                update += Label(() => root.AccessibleName, text => root.AccessibleName = text);
-            if (tips != null && !string.IsNullOrEmpty(tips.GetToolTip(root)))
-                update += Label(() => tips.GetToolTip(root), text => tips.SetToolTip(root, text));
-            if (!(root is UpDownBase || root is TextBoxBase || root is ComboBox))
-                foreach (Control child in root.Controls) update += Bind(child, tips);
-            return update;
-        }
-#endif
     }
 
-#if !DISABLE_XAML_GENERATED_MAIN
-    public sealed partial class MainForm
-    {
-        private Action refreshLabels;
-
-        private void InitLanguage()
-        {
-            Localization.Use(_config);
-            refreshLabels = Localization.Bind(this, _toolTip) + Localization.MenuLabels(_trayMenu);
-            RefreshLanguage();
-        }
-
-        internal void RefreshLanguage()
-        {
-            if (refreshLabels == null || IsDisposed) return;
-            refreshLabels();
-            _grpFps.Text = string.Format(Localization.T("目标帧率设置（当前：{0} FPS，游戏运行中可实时调整）"), _config.TargetFps);
-            RefreshDisplayStatus();
-            if (_lastStatusProvider != null) UpdateStatusDynamic(_lastStatusProvider, _lastStatusError, _lastStatusWarn);
-            else if (_lastStatusRaw != null) UpdateStatus(_lastStatusRaw, _lastStatusError, _lastStatusWarn);
-            ApplyEngineState(_engine.State);
-            foreach (var label in new[] { _lblDisplay, _lblStatus, _lblEngineInfo })
-                _toolTip.SetToolTip(label, label.Text);
-        }
-    }
-#endif
 }

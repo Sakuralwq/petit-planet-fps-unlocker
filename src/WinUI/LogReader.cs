@@ -1,230 +1,173 @@
 using System;
-using System.IO;
-using System.Text;
-using System.Text.RegularExpressions;
 using System.Collections.Generic;
+using System.IO;
 using System.Threading;
+using System.Text;
 
 namespace PetitPlanetFpsUnlocker;
 
-internal sealed record LogRow(string Source,string Date,string Version,string Level,string Text)
+internal sealed record LogRow(string Source, string Date, string Version, string Level, string Text)
 {
     internal bool IsNotice { get; init; }
     internal string NoticeKey { get; init; }
     internal string SafeCategory { get; init; }
     internal string SafeBody { get; init; }
-    public override string ToString()=>Text;
-    internal string FormatLocalized(Func<string,string> translate=null)
+    public override string ToString() => Text;
+
+    internal string FormatLocalized(Func<string, string> translate = null)
     {
-        string T(string key)=>translate==null?key:translate(key);
-        string src=T(Source);
-        if (IsNotice) return src+" · "+T(NoticeKey??"");
-        if (SafeCategory!=null && SafeBody!=null)
+        string T(string key) => translate == null ? key : translate(key);
+        string src = T(Source);
+        if (IsNotice)
         {
-            string cat = SafeCategory=="[已隐藏]" ? T("[已隐藏]") : SafeCategory;
-            string body = SafeBody.EndsWith("[已隐藏]", StringComparison.Ordinal)
-                ? SafeBody[..^"[已隐藏]".Length] + T("[已隐藏]")
-                : SafeBody;
+            string note = T(NoticeKey ?? "");
+            return src == Source && note == NoticeKey ? Text : src + " · " + note;
+        }
+        if (SafeCategory != null && SafeBody != null)
+        {
+            string cat = SafeCategory == "[已隐藏]" ? T("[已隐藏]") : SafeCategory;
+            string body = SafeBody;
+            if (body.EndsWith("[已隐藏]", StringComparison.Ordinal))
+            {
+                string hidden = T("[已隐藏]");
+                if (hidden != "[已隐藏]") body = body[..^"[已隐藏]".Length] + hidden;
+            }
+            if (src == Source && cat == SafeCategory && body == SafeBody) return Text;
             return $"{src}  {Date}  {Version}  {Level}  {cat}  {body}";
         }
         return Text;
     }
-    internal bool Matches(string level,string date,string version,string query,Func<string,string> translate=null)=>
-        (level==""||Level==level)&&Date.StartsWith(date,StringComparison.Ordinal)&&
-        Version.Contains(version,StringComparison.OrdinalIgnoreCase)&&
-        (Text.Contains(query,StringComparison.OrdinalIgnoreCase) || FormatLocalized(translate).Contains(query,StringComparison.OrdinalIgnoreCase));
+
+    internal string MatchText(string level, string date, string version, string query, Func<string, string> translate = null)
+    {
+        if ((level.Length != 0 && Level != level) || !Date.StartsWith(date, StringComparison.Ordinal) ||
+            !Version.Contains(version, StringComparison.OrdinalIgnoreCase)) return null;
+        string display = FormatLocalized(translate);
+        return query.Length == 0 || Text.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+            (!ReferenceEquals(display, Text) && display.Contains(query, StringComparison.OrdinalIgnoreCase))
+            ? display : null;
+    }
 }
 
+// Thin C# adapter backed by Rust `petit_planet_core.dll` (`pp_log_*`).
 internal static class LogReader
 {
-    private const int Limit=512*1024;
-    private static readonly Regex Header=new(@"^\[(\d{4}-\d\d-\d\dT[\d:.]+Z)\] \[(v[\d.]+(?:-dev| v[1-9]\d*)?)\] \[(INFO|WARN|ERROR)\] \[([^\]]+)\] (.*)$",RegexOptions.NonBacktracking);
-    // Strict allowlist: only exact fixed phrases, recognized categories, and bounded
-    // diagnostic tokens survive. Any unrecognized token truncates the line to [已隐藏].
-    private static readonly HashSet<string> SafeCategories=new(StringComparer.Ordinal){
-        "App","PE","Module","Process","Monitor","Config","Identity","Worker","Display",
-        "Priority","Visibility","Thread","Discovery","UI","Window","Startup","HUD",
-        "SessionDraft","Test","General"
-    };
-    private static readonly HashSet<string> SafePhrases=new(StringComparer.Ordinal){
-        "Application started.",
-        "Confirmed process exit",
-        "Monitoring stopped",
-        "Monitoring failed",
-        "Confirmed tracked process exit after MonitoringError"
-    };
-    private static readonly HashSet<string> SafeLiterals=new(StringComparer.Ordinal){
-        "stage=Runtime","stage=Startup","stage=BeforeWrite","stage=Visibility","stage=Discovery",
-        "api=EnumProcessModulesEx","api=EnumProcessModulesEx/resize","api=GetModuleBaseNameW",
-        "api=GetModuleInformation","api=WaitForSingleObject","api=ReadProcessMemory",
-        "api=ReadProcessMemory/Readback","api=WriteProcessMemory","api=GetProcessTimes",
-        "class=AccessDenied","class=EnumerationFailed","class=Absent","class=Empty",
-        "class=Duplicate","class=NameFailed","class=InfoFailed","class=CheckFailed",
-        "process=Running","process=Exited","process=CheckFailed",
-        "result=Stop","result=Paused","result=Rejected","result=Retry","result=Continue",
-        "mode=Launch","mode=Attach","mode=AutoAttach",
-        "UserStopped","ConfirmedGameExit","MonitoringError",
-        "Loaded","DiskSizeMismatch","ReloadedMismatch","Unverified"
-    };
-    private static bool UnsignedDigits(ReadOnlySpan<char> s,int maxLen)
-    {
-        return s.Length>=1 && s.Length<=maxLen && !s.ContainsAnyExceptInRange('0','9');
-    }
-    private static bool SignedDigits(ReadOnlySpan<char> s)
-    {
-        if (!s.IsEmpty && s[0]=='-') s=s[1..];
-        return s.Length is >=1 and <=10 && !s.ContainsAnyExceptInRange('0','9');
-    }
-    private static bool HexDigits(ReadOnlySpan<char> s,int minLen,int maxLen)
-    {
-        if (s.Length<minLen || s.Length>maxLen) return false;
-        foreach (char c in s) if (!char.IsAsciiHexDigit(c)) return false;
-        return true;
-    }
-    private static readonly Regex UnityVersionRegex=new(@"^(?:unknown|\d{1,4}\.\d{1,4}\.\d{1,4}(?:\.\d{1,7}|[abfp]\d{1,3}(?:c\d{1,2})?)?)$",RegexOptions.NonBacktracking);
-    private static bool UnityVer(ReadOnlySpan<char> s)
-    {
-        return !s.IsEmpty && s.Length<=24 && UnityVersionRegex.IsMatch(s);
-    }
-    private static bool KnownField(string token)
-    {
-        if (string.IsNullOrEmpty(token)) return false;
-        var s=token.AsSpan();
-        if (s.Length>1 && s[^1]==';') s=s[..^1];
-        if (SafeLiterals.Contains(token) || (s.Length!=token.Length && SafeLiterals.Contains(s.ToString()))) return true;
-        if (s.StartsWith("error=")) return SignedDigits(s["error=".Length..]);
-        if (s.StartsWith("retries=")) return UnsignedDigits(s["retries=".Length..],3);
-        if (s.StartsWith("ms=")) return UnsignedDigits(s["ms=".Length..],10);
-        if (s.StartsWith("PID=")) return UnsignedDigits(s["PID=".Length..],10);
-        if (s.StartsWith("TargetFps="))
-        {
-            s=s["TargetFps=".Length..];
-            return s.SequenceEqual("1000") || (s.Length is >=1 and <=3 && s[0] is >= '1' and <= '9' && !s.ContainsAnyExceptInRange('0','9'));
-        }
-        if (s.StartsWith("(Win32=") && s.Length>=20 && s[^1]==')' && s[^12..^9].SequenceEqual("/0x"))
-            return SignedDigits(s["(Win32=".Length..^12]) && HexDigits(s[^9..^1],8,8);
-        if (s.StartsWith("UnityVersion=")) return UnityVer(s["UnityVersion=".Length..]);
-        if (s.StartsWith("Verified=")) return s["Verified=".Length..].SequenceEqual("true") || s["Verified=".Length..].SequenceEqual("false");
-        if (s.StartsWith("PeValid=")) return s["PeValid=".Length..].SequenceEqual("true") || s["PeValid=".Length..].SequenceEqual("false");
-        if (s.StartsWith("Success=")) return s["Success=".Length..].SequenceEqual("true") || s["Success=".Length..].SequenceEqual("false");
-        if (s.StartsWith("Rva=0x")) return HexDigits(s["Rva=0x".Length..],1,8);
-        if (s.StartsWith("ModuleBase=0x")) return HexDigits(s["ModuleBase=0x".Length..],1,16);
-        if (s.StartsWith("ModuleSize=0x")) return HexDigits(s["ModuleSize=0x".Length..],1,8);
-        if (s.StartsWith("Status="))
-        {
-            var v=s["Status=".Length..];
-            return v.SequenceEqual("Loaded") || v.SequenceEqual("DiskSizeMismatch") || v.SequenceEqual("ReloadedMismatch") || v.SequenceEqual("unknown");
-        }
-        if (s.StartsWith("Event="))
-        {
-            var v=s["Event=".Length..];
-            return v.SequenceEqual("Exited") || v.SequenceEqual("Stopped") || v.SequenceEqual("Launched") || v.SequenceEqual("Attached") || v.SequenceEqual("LaunchFailed") || v.SequenceEqual("Unknown");
-        }
-        if (s.StartsWith("Action="))
-        {
-            var v=s["Action=".Length..];
-            return v.SequenceEqual("Load") || v.SequenceEqual("Save") || v.SequenceEqual("Cleanup") || v.SequenceEqual("Config");
-        }
-        // Standalone negative integer (up to 10 digits) or small unsigned integer (<=6 digits) only.
-        if (s[0]=='-') return SignedDigits(s);
-        return UnsignedDigits(s,6);
-    }
+    internal static string Clean(string input) => Clean(input, null);
 
-    internal static string Clean(string input)=>Clean(input,Environment.UserName);
-    internal static string Clean(string input,string user)
+    internal static string Clean(string input, string _user)
     {
         if (string.IsNullOrEmpty(input)) return "[已隐藏]";
-        var text=input.Replace('\0',' ').Replace('\t',' ');
-        if (SafePhrases.Contains(text)) return text;
-        if (TryMatchLifecyclePhrase(text, out string safeLifecycle)) return safeLifecycle;
-        int start=0;
-        bool keptAny=false;
-        var tokens=text.Split(' ');
-        foreach(string token in tokens)
-        {
-            int end=start+token.Length;
-            if (token.Length==0)
-            {
-                start=end+1;
-                continue;
-            }
-            // Exact allowlisted diagnostic grammar is immune to incidental short/medium username substrings.
-            if (!KnownField(token))
-                return keptAny ? text[..start]+"[已隐藏]" : "[已隐藏]";
-            keptAny=true;
-            start=end+1;
-        }
-        return keptAny ? text : "[已隐藏]";
+        var utf8 = NativeCore.ToUtf8Null(input);
+        int st = NativeCore.CallUtf8((byte[] b, uint c, out uint l) =>
+            NativeCore.pp_log_clean_body(utf8, b, c, out l), out string res, Math.Max(256, utf8.Length + 64));
+        return st == NativeCore.PP_OK ? res : "[已隐藏]";
     }
-    private static bool TryMatchLifecyclePhrase(string text, out string safe)
+
+    // Adjacent rows usually share source, version, level and category. Avoid
+    // a process-wide intern table, especially for user-controlled content.
+    private static string Reuse(ReadOnlySpan<char> value, ref string previous)
     {
-        safe = null;
-        if (!text.StartsWith("Event=", StringComparison.Ordinal)) return false;
-        int firstSemi = text.IndexOf("; ", StringComparison.Ordinal);
-        if (firstSemi < 0) return false;
-        int secondSemi = text.IndexOf("; ", firstSemi + 2, StringComparison.Ordinal);
-        if (secondSemi < 0) return false;
-        string evTok = text[..firstSemi];
-        string pidTok = text[(firstSemi + 2)..secondSemi];
-        string tail = text[(secondSemi + 2)..];
-        if (!KnownField(evTok) || !pidTok.StartsWith("PID=", StringComparison.Ordinal) || !KnownField(pidTok))
-            return false;
-        if (!SafePhrases.Contains(tail)) return false;
-        safe = text;
-        return true;
+        if (value.SequenceEqual(previous.AsSpan())) return previous;
+        return previous = value.ToString();
     }
-    internal static List<LogRow> Load(string path,int source,CancellationToken token)
+
+    internal const int InitialCapacity = 64 * 1024;
+
+    internal static List<LogRow> Load(string path, int source, CancellationToken token) =>
+        Load(path, source, token, null, InitialCapacity, out _);
+
+    // Keep just a bounded size hint across refreshes. Still read and sanitize both files
+    // on every request, even after an in-place rewrite with identical size and timestamp.
+    internal static List<LogRow> Load(string path, int source, CancellationToken token,
+        IReadOnlyList<LogRow> previous, int capacity, out int nextCapacity)
     {
-        var rows=new List<LogRow>();
-        foreach(var file in new[]{path+".1",path})
+        token.ThrowIfCancellationRequested();
+        var pathUtf8 = NativeCore.ToUtf8Null(path ?? string.Empty);
+        const int maxHint = 2 * 1024 * 1024;
+        uint used = 0;
+        int st = NativeCore.CallUtf8Buffer((byte[] b, uint c, out uint l) =>
         {
-            bool old=file!=path;
-            if(source==(old?1:2))continue;
-            string label=old?"轮转":"当前";
-            void Notice(string note)=>rows.Add(new(label,"","","",label+" · "+note) { IsNotice=true, NoticeKey=note });
-            try
+            token.ThrowIfCancellationRequested();
+            int result = NativeCore.pp_log_load_rows(pathUtf8, (uint)Math.Max(0, source), b, c, out l);
+            used = l;
+            return result;
+        }, (b, len) =>
+        {
+            token.ThrowIfCancellationRequested();
+            return len == 0 ? new List<LogRow>() : Parse(b.AsSpan(0, checked((int)len)), previous, token);
+        },
+            out List<LogRow> rows, Math.Clamp(capacity, InitialCapacity, maxHint));
+        // A second growth race is a failed refresh. Keep the last verified UI rows.
+        if (st != NativeCore.PP_OK) throw new IOException("pp_log_load_rows failed: " + st);
+        nextCapacity = used < maxHint
+            ? Math.Max(InitialCapacity, (int)used + 1) : InitialCapacity;
+        return rows;
+    }
+
+    private static List<LogRow> Parse(ReadOnlySpan<byte> wire, IReadOnlyList<LogRow> previous, CancellationToken token)
+    {
+        var rows = new List<LogRow>(previous?.Count ?? 0);
+        string sourceLabel = "", version = "", level = "", category = "";
+        Span<Range> parts = stackalloc Range[8];
+        // Avoid one large UTF-16 string per refresh. Only longer rows need a temporary string.
+        Span<char> scratch = stackalloc char[512];
+        foreach (Range range in wire.Split((byte)'\n'))
+        {
+            var bytes = wire[range];
+            if (bytes.IsEmpty) continue;
+            token.ThrowIfCancellationRequested();
+            ReadOnlySpan<char> line = bytes.Length <= scratch.Length
+                ? scratch[..Encoding.UTF8.GetChars(bytes, scratch)]
+                : Encoding.UTF8.GetString(bytes).AsSpan();
+            int count = line.Split(parts, '\t');
+            var old = previous != null && rows.Count < previous.Count ? previous[rows.Count] : null;
+            if (count == 3 && line[parts[0]].SequenceEqual("N"))
             {
-                token.ThrowIfCancellationRequested();
-                var (buffer,count,truncated)=DiagLogger.SnapshotLogs(()=>{
-                    using var stream=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);
-                    int length=(int)Math.Min(Limit,stream.Length);
-                    var bytes=new byte[length];
-                    int size=stream.ReadAtLeast(bytes,length,throwOnEndOfStream:false);
-                    return (bytes,size,stream.Length>length||size<length);
-                });
-                using var lines=new StringReader(Encoding.UTF8.GetString(buffer,0,count).TrimStart('\uFEFF'));
-                int number=0;
-                while(lines.ReadLine() is string raw)
+                if (old is { IsNotice: true } && line[parts[1]].SequenceEqual(old.Source) &&
+                    line[parts[2]].SequenceEqual(old.NoticeKey))
                 {
-                    token.ThrowIfCancellationRequested();
-                    if(++number>4096){Notice("条目过多，已截断");break;}
-                    if(raw.Length>4096){Notice("超长行已隐藏");continue;}
-                    if(raw.Contains('\uFFFD')){Notice("编码异常，已隐藏");continue;}
-                    var m=Header.Match(raw);
-                    if(!m.Success){Notice("格式异常，已隐藏");continue;}
-                    string Field(int i)=>m.Groups[i].Value;
-                    string safeCat=SafeCategories.Contains(Field(4))?Field(4):"[已隐藏]";
-                    string safeBody=Clean(Field(5));
-                    rows.Add(new(label,Field(1),Field(2),Field(3),
-                        $"{label}  {Field(1)}  {Field(2)}  {Field(3)}  {safeCat}  {safeBody}") {
-                        SafeCategory=safeCat, SafeBody=safeBody
-                    });
+                    rows.Add(old);
+                    continue;
                 }
-                if(truncated)Notice("文件过大或已变化，请刷新");
+                string src = Reuse(line[parts[1]], ref sourceLabel);
+                string note = line[parts[2]].ToString();
+                rows.Add(new LogRow(src, "", "", "", src + " · " + note) { IsNotice = true, NoticeKey = note });
             }
-            catch(FileNotFoundException){}
-            catch(DirectoryNotFoundException){}
-            catch(Exception e) when(e is IOException or UnauthorizedAccessException){Notice("无法读取，请检查占用或访问权限");}
+            else if (count == 7 && line[parts[0]].SequenceEqual("R"))
+            {
+                if (old is { IsNotice: false } && line[parts[1]].SequenceEqual(old.Source) &&
+                    line[parts[2]].SequenceEqual(old.Date) && line[parts[3]].SequenceEqual(old.Version) &&
+                    line[parts[4]].SequenceEqual(old.Level) && line[parts[5]].SequenceEqual(old.SafeCategory) &&
+                    line[parts[6]].SequenceEqual(old.SafeBody))
+                {
+                    rows.Add(old);
+                    continue;
+                }
+                string src = Reuse(line[parts[1]], ref sourceLabel), date = line[parts[2]].ToString();
+                string ver = Reuse(line[parts[3]], ref version), lvl = Reuse(line[parts[4]], ref level);
+                string cat = Reuse(line[parts[5]], ref category), body = line[parts[6]].ToString();
+                rows.Add(new LogRow(src, date, ver, lvl, $"{src}  {date}  {ver}  {lvl}  {cat}  {body}")
+                {
+                    SafeCategory = cat,
+                    SafeBody = body
+                });
+            }
         }
         return rows;
     }
-    internal static void Export(string file,string log,string text)
+
+    internal static void Export(string file, string log, string text)
     {
-        if((Path.GetFullPath(file).Equals(Path.GetFullPath(log),StringComparison.OrdinalIgnoreCase)||
-             Path.GetFullPath(file).Equals(Path.GetFullPath(log+".1"),StringComparison.OrdinalIgnoreCase)))
-            throw new IOException("请选择新文件");
-        using var output=new FileStream(file,FileMode.CreateNew,FileAccess.Write,FileShare.None);
-        using var writer=new StreamWriter(output);
-        writer.Write(text);
+        var errBuf = new byte[1024];
+        int st = NativeCore.pp_log_export_safe(
+            NativeCore.ToUtf8Null(file ?? string.Empty),
+            NativeCore.ToUtf8Null(log ?? string.Empty),
+            NativeCore.ToUtf8Null(text ?? string.Empty),
+            errBuf, (uint)errBuf.Length, out uint errLen);
+        if (st != NativeCore.PP_OK)
+        {
+            string msg = errLen > 0 ? NativeCore.DecodeUtf8(errBuf, errLen) : "导出日志失败。";
+            throw new IOException(msg);
+        }
     }
 }

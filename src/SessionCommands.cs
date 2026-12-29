@@ -1,105 +1,43 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using CloseResult = PetitPlanetFpsUnlocker.FpsUnlockerEngine.CloseResult;
+using Snapshot = PetitPlanetFpsUnlocker.FpsUnlockerEngine.EngineStateSnapshot;
 
 namespace PetitPlanetFpsUnlocker
 {
-    internal static class AppLifetime
-    {
-        internal static bool Offline { get; private set; }
-        internal static string TestRoot { get; private set; }
-        internal static bool Isolated { get { return TestRoot != null; } }
-        internal static void Initialize()
-        {
-            string[] args = Environment.GetCommandLineArgs();
-            Offline = Array.IndexOf(args, "--offline-ui-test") >= 0;
-            if (Offline) Isolate(Path.Combine(Path.GetTempPath(), "PP-UI-103"));
-        }
-        internal static void Isolate(string root)
-        {
-            TestRoot = Path.GetFullPath(root);
-            Directory.CreateDirectory(TestRoot);
-            DiagLogger.SetLogFilePathForTesting(Path.Combine(TestRoot, "diagnostics.log"));
-        }
-        internal static string ConfigPath { get { return AppConfig.LocalAppDataConfigFilePath; } }
-        private static EventWaitHandle activate;
-        private static RegisteredWaitHandle subscription;
-        internal const string GateFailure = "无法确认或唤醒已有实例，请检查系统托盘及两次启动的权限。";
-        internal static Mutex Acquire(out bool owner)
-        {
-            string name = "PetitPlanetFpsUnlocker_SingleInstance_Mutex";
-            if (Isolated)
-            {
-                using (var hash = System.Security.Cryptography.SHA256.Create())
-                    name += "_ui_" + BitConverter.ToString(hash.ComputeHash(System.Text.Encoding.UTF8.GetBytes(
-                        Path.GetFullPath(ConfigPath).ToUpperInvariant())));
-            }
-            owner = false;
-            Mutex mutex = null;
-            bool acquired = false;
-            try
-            {
-                bool newEvent;
-                activate = new EventWaitHandle(false, EventResetMode.AutoReset, name + "_Activate", out newEvent);
-                mutex = new Mutex(true, name, out owner);
-                if (!owner && (newEvent || !activate.Set())) return null;
-                acquired = true;
-                return mutex;
-            }
-            catch (UnauthorizedAccessException) { return null; }
-            catch (WaitHandleCannotBeOpenedException) { return null; }
-            catch (IOException) { return null; }
-            catch (System.Security.SecurityException) { return null; }
-            finally
-            {
-                if (!acquired && mutex != null) mutex.Dispose();
-                if (!owner && activate != null)
-                {
-                    activate.Dispose();
-                    activate = null;
-                }
-            }
-        }
-        internal static void Listen(Action restore)
-        {
-            if (activate != null && subscription == null)
-                subscription = ThreadPool.RegisterWaitForSingleObject(activate, (o,t) => restore(), null, -1, false);
-        }
-        internal static void Unlisten()
-        {
-            if (subscription != null) subscription.Unregister(null);
-            subscription = null;
-            if (activate != null) activate.Dispose();
-            activate = null;
-        }
-    }
-
     // All methods start on the front end dispatcher. Worker continuations check the captured generation.
-    internal sealed class SessionCommands
+    internal sealed class SessionCommands : IDisposable
     {
         internal static readonly int[] Presets = { 60, 90, 120, 240, 360, 480 };
 
         // Validate the raw draft first. Only the single step may stop at a bound.
         internal static bool TryStep(string text, int delta, out int target)
         {
-            if (!UiContract.Integer(text, AppConfig.MinFps, AppConfig.MaxFps, out target)) return false;
-            if (delta != -1 && delta != 1) return false;
-            target = AppConfig.ClampFps(target + delta);
-            return true;
+            return NativeCore.pp_session_try_step(NativeCore.ToUtf8Null(text ?? string.Empty), delta, out target) == NativeCore.PP_OK;
         }
         private readonly FpsUnlockerEngine _engine;
         private readonly AppConfig _config;
         private readonly DiscoveryWindow _discovery = new DiscoveryWindow();
+        private readonly object _cancelLock = new object();
+        internal readonly List<FpsUnlockerEngine> ExtraEngines = new List<FpsUnlockerEngine>();
+        internal Action<int, FpsUnlockerEngine> ExtraEngineCreated = null;
+        internal Action<FpsUnlockerEngine> ExtraEngineRemoving = null;
+        internal Action<bool> StopCompleted = null;
+        private readonly Dictionary<FpsUnlockerEngine, long> _suppressedAutoQuit = new Dictionary<FpsUnlockerEngine, long>();
+        private CancellationTokenSource _cancelSource = new CancellationTokenSource();
+        private bool _disposed;
         private int _discoveryEpoch;
         private bool _discovering, _scanning, _isLaunching, _manualDiscovery;
-        internal Func<bool> Closed, Active;
-        internal Func<string> PathText, Arguments;
-        internal Action<string,bool,bool> Status;
-        internal Action<EngineState> Refresh;
-        internal Action Pause, Commit, Save, Hide, Restore;
-        internal Func<bool> CanSubmit;
-        internal Action Changed;
+        internal Func<bool> Closed = null, Active = null;
+        internal Func<string> PathText = null, Arguments = null;
+        internal Action<string,bool,bool> Status = null;
+        internal Action<EngineState> Refresh = null;
+        internal Action Pause = null, Commit = null, Save = null, Hide = null, Restore = null;
+        internal Func<bool> CanSubmit = null;
+        internal Action Changed = null;
         internal bool Closing { get; private set; }
         internal bool Stopping { get; private set; }
         internal bool Busy { get { return _isLaunching || _manualDiscovery || _scanning || Stopping || Closing; } }
@@ -107,6 +45,7 @@ namespace PetitPlanetFpsUnlocker
         private void NotifyChanged() { if (!ClosedUi && Changed != null) Changed(); }
 
         private bool stopAttempted;
+        private bool rollbackUnconfirmed;
         private bool StopForExit()
         {
             if (AppLifetime.Offline && !stopAttempted)
@@ -118,12 +57,14 @@ namespace PetitPlanetFpsUnlocker
                     case "throw": throw new InvalidOperationException("模拟清理异常");
                 }
             }
-            return _engine.StopMonitoring();
+            bool ok = _engine.StopMonitoring();
+            foreach (var extra in ExtraEngines) ok &= extra.StopMonitoring();
+            return ok;
         }
 
         internal async Task<bool> ShutdownAsync(bool disposeAfterStop = true)
         {
-            if (Closing) return false;
+            if (Closing || Stopping) return false;
             Closing = true;
             Cancel();
             NotifyChanged();
@@ -132,6 +73,13 @@ namespace PetitPlanetFpsUnlocker
                 if (!await UiContract.DrainAsync(() => Stopping || Pending, 5000))
                 {
                     UpdateStatus("取消操作超时，仍在等待清理。请稍后再次退出。", true, false);
+                    Closing = false;
+                    NotifyChanged();
+                    return false;
+                }
+                if (rollbackUnconfirmed)
+                {
+                    rollbackUnconfirmed = false;
                     Closing = false;
                     NotifyChanged();
                     return false;
@@ -155,69 +103,301 @@ namespace PetitPlanetFpsUnlocker
                 return false;
             }
         }
-        internal Action<string> Installed;
-        internal Action<string,string> Notify;
-        internal Func<string,string,bool> Confirm;
+        internal Action<string> Installed = null;
+        internal Action<string,string> Notify = null;
+        internal Func<string,string,bool> Confirm = null;
         private bool ClosedUi { get { return Closed(); } }
         internal SessionCommands(AppConfig config, FpsUnlockerEngine engine) { _config=config; _engine=engine; }
+        internal FpsUnlockerEngine EngineAt(int index) => index == 0 ? _engine : ExtraEngines[index - 1];
+        internal int InstanceCount => 1 + ExtraEngines.Count;
+
+        internal static bool HasLiveSession(in Snapshot s) => s.IsRunning ||
+            s.State is EngineState.Launching or EngineState.Initializing or EngineState.Monitoring;
+        internal static bool HasLiveSession(FpsUnlockerEngine engine) => HasLiveSession(engine.CaptureStatus());
+        internal static bool IsOccupied(in Snapshot s) => HasLiveSession(s) || s.State == EngineState.MonitoringError;
+
+        internal bool AnyLiveSession()
+        {
+            for (int i = 0; i < InstanceCount; i++)
+                if (HasLiveSession(EngineAt(i))) return true;
+            return false;
+        }
+
+        internal bool AnyOccupied()
+        {
+            for (int i = 0; i < InstanceCount; i++)
+                if (IsOccupied(EngineAt(i).CaptureStatus())) return true;
+            return false;
+        }
+
+        internal bool HasTrackedErrors()
+        {
+            for (int i = 0; i < InstanceCount; i++)
+                if (EngineAt(i).State == EngineState.MonitoringError) return true;
+            return false;
+        }
+
+        internal void SuppressAutoQuit(FpsUnlockerEngine engine, long generation)
+        {
+            if (engine != null && generation > 0) _suppressedAutoQuit[engine] = generation;
+        }
+
+        internal bool IsAutoQuitSuppressed(FpsUnlockerEngine engine, long generation) =>
+            engine != null && _suppressedAutoQuit.TryGetValue(engine, out long suppressed) && suppressed == generation;
+
+        internal bool HasConfirmedDeferredAutoCloseExit(
+            IReadOnlyList<(FpsUnlockerEngine Engine, long Generation)> deferred,
+            bool multiInstance, int desiredCount = 10)
+        {
+            if (deferred == null || deferred.Count == 0) return false;
+            int limit = multiInstance ? Math.Clamp(desiredCount, 1, 10) : 1;
+            bool matched = false;
+            // A retired engine cannot initiate a quit. Until detached it can still veto one.
+            for (int i = 0; i < InstanceCount; i++)
+            {
+                var engine = EngineAt(i);
+                var s = engine.CaptureStatus();
+                if (IsOccupied(in s) || s.State is EngineState.Disposed or EngineState.Disposing ||
+                    engine.HasRecoveryFailure(s.SessionGeneration))
+                    return false;
+                if (i >= limit || s.SessionGeneration <= 0 || s.State != EngineState.GameExited || !s.CloseAfterExit ||
+                    IsAutoQuitSuppressed(engine, s.SessionGeneration))
+                    continue;
+                for (int j = 0; j < deferred.Count; j++)
+                {
+                    if (ReferenceEquals(deferred[j].Engine, engine) &&
+                        deferred[j].Generation == s.SessionGeneration)
+                    {
+                        matched = true;
+                        break;
+                    }
+                }
+            }
+            return matched;
+        }
+
+        // Safely dispose trailing idle extra engines above desiredTotal without ever touching
+        // occupied, waiting, stopping, disposing, or callback-active objects.
+        internal int TrimIdleExtraEngines(int desiredTotal, Func<FpsUnlockerEngine, bool> canDispose = null)
+        {
+            if (_disposed || Busy || Pending || Stopping || Closing) return 0;
+            int desiredExtra = Math.Max(0, Math.Clamp(desiredTotal, 1, 10) - 1);
+            int removed = 0;
+            for (int i = ExtraEngines.Count - 1; i >= desiredExtra; i--)
+            {
+                var extra = ExtraEngines[i];
+                var snap = extra.CaptureStatus();
+                if (IsOccupied(in snap) || snap.State == EngineState.Disposing)
+                    break;
+                if (canDispose != null && !canDispose(extra))
+                    break;
+                ExtraEngines.RemoveAt(i);
+                _suppressedAutoQuit.Remove(extra);
+                ExtraEngineRemoving?.Invoke(extra);
+                try { extra.Dispose(); }
+                catch (Exception ex) { DiagLogger.LogException("Session", "TrimExtraEngine", ex); }
+                removed++;
+            }
+            return removed;
+        }
+
+        internal bool EndFailedManagement(int index)
+        {
+            if (Busy || Pending || (uint)index >= InstanceCount || !EngineAt(index).EndFailedManagement(out var key))
+                return false;
+            if (index == 0) _discovery.Stop(key);
+            NotifyChanged();
+            return true;
+        }
+
+        internal struct CloseSummary
+        {
+            internal int Confirmed, Failed, Pending, Requested;
+            internal bool AllConfirmed => Confirmed > 0 && Failed == 0 && Pending == 0;
+            internal void Add(CloseResult result)
+            {
+                switch (result)
+                {
+                    case CloseResult.Confirmed: Confirmed++; break;
+                    case CloseResult.Failed: Failed++; break;
+                    default:
+                        Pending++;
+                        if (result == CloseResult.Requested) Requested++;
+                        break;
+                }
+            }
+            internal string Describe() => string.Format(Localization.T("已确认退出 {0} 个，关闭失败 {1} 个，待确认 {2} 个（其中已请求 {3} 个）。未处理归属不明的进程。"),
+                Confirmed, Failed, Pending, Requested);
+        }
+
+        internal readonly record struct OwnedSession(FpsUnlockerEngine Engine, long Generation);
+
+        internal static CloseSummary Settle(List<OwnedSession> sessions, Func<OwnedSession, CloseResult> close)
+        {
+            CloseSummary summary = default;
+            foreach (var session in sessions)
+            {
+                try { summary.Add(close(session)); }
+                catch (Exception ex)
+                {
+                    summary.Add(CloseResult.Unknown);
+                    DiagLogger.LogException("Session", "Close", ex);
+                }
+            }
+            return summary;
+        }
+
+        private static Task<CloseSummary> SettleAsync(List<OwnedSession> sessions) =>
+            Task.Run(() => Settle(sessions, s => s.Engine.CloseSession(s.Generation)));
+
+        internal Task<CloseSummary> CloseInstanceAsync(int index) =>
+            (uint)index >= InstanceCount ? Task.FromResult(default(CloseSummary)) : CloseAsync(index);
+        internal Task<CloseSummary> CloseInstancesAsync() => CloseAsync(null);
+
+        private async Task<CloseSummary> CloseAsync(int? index)
+        {
+            if (Busy || Pending || _disposed) return default;
+            Stopping = true;
+            bool closeSucceeded = false;
+            try
+            {
+                NotifyChanged();
+                var sessions = new List<OwnedSession>();
+                for (int i = 0; i < InstanceCount; i++)
+                {
+                    if (index.HasValue && index.Value != i) continue;
+                    var engine = EngineAt(i);
+                    var s = engine.CaptureStatus();
+                    if (IsOccupied(s)) sessions.Add(new(engine, s.SessionGeneration));
+                }
+                var summary = await SettleAsync(sessions);
+                closeSucceeded = summary.Failed == 0 && summary.Pending == 0;
+                return summary;
+            }
+            finally
+            {
+                Stopping = false;
+                NotifyChanged();
+                if (!ClosedUi) StopCompleted?.Invoke(closeSucceeded);
+            }
+        }
+
+        private void EnsureEngines(int total, AppConfig defaults)
+        {
+            while (1 + ExtraEngines.Count < total)
+            {
+                var extra = new FpsUnlockerEngine
+                {
+                    Options = defaults,
+                    TargetFps = AppConfig.ClampFps(defaults.TargetFps)
+                };
+                ExtraEngines.Add(extra);
+                ExtraEngineCreated?.Invoke(ExtraEngines.Count, extra);
+            }
+        }
         internal bool SetTarget(int value)
         {
             int target = AppConfig.ClampFps(value);
-            bool changed = target != _engine.TargetFps || target != _config.TargetFps;
+            if (target == _config.TargetFps) return false;
             _engine.TargetFps = _config.TargetFps = target;
-            return changed;
+            return true;
         }
 
-        internal void Cancel() { Interlocked.Increment(ref _discoveryEpoch); }
+        internal void Cancel()
+        {
+            Interlocked.Increment(ref _discoveryEpoch);
+            CancellationTokenSource old;
+            lock (_cancelLock)
+            {
+                old = _cancelSource;
+                _cancelSource = _disposed ? null : new CancellationTokenSource();
+            }
+            if (old != null)
+            {
+                try { old.Cancel(); } catch { }
+                old.Dispose();
+            }
+        }
+
+        public void Dispose()
+        {
+            Interlocked.Increment(ref _discoveryEpoch);
+            CancellationTokenSource old;
+            lock (_cancelLock)
+            {
+                if (_disposed) return;
+                _disposed = true;
+                old = _cancelSource;
+                _cancelSource = null;
+            }
+            if (old != null)
+            {
+                try { old.Cancel(); } catch { }
+                old.Dispose();
+            }
+            foreach (var extra in ExtraEngines)
+            {
+                ExtraEngineRemoving?.Invoke(extra);
+                try { extra.Dispose(); } catch { }
+            }
+            ExtraEngines.Clear();
+            _suppressedAutoQuit.Clear();
+        }
+
+        private CancellationToken CurrentCancelToken()
+        {
+            lock (_cancelLock) return _cancelSource?.Token ?? new CancellationToken(true);
+        }
         internal void Reset(bool explicitToggle) { _discovery.Reset(explicitToggle); }
+        internal Action<Func<string>,bool,bool> DynamicStatus = null;
+
+        private void UpdateDynamicStatus(Func<string> provider, bool error, bool warning)
+        {
+            if (DynamicStatus != null) DynamicStatus(provider, error, warning);
+            else UpdateStatus(provider(), error, warning);
+        }
+
+        // Capture values, not the mutable launch loop, session list or engine handles.
+        internal static Func<string> LaunchProgress(int index, int count) =>
+            () => string.Format(Localization.T("正在启动多开实例 {0}/{1}…"), index, count);
+
+        internal static Func<string> RollbackStatus(string cause, CloseSummary summary) =>
+            () => Localization.T(cause) + " " + summary.Describe();
+
         private void UpdateStatus(string message, bool isError, bool isWarning)
         {
             Status(DiagLogger.RedactSensitivePaths(message), isError, isWarning);
         }
         internal static string DescribeEngine(string path, out int severity)
         {
-            string full, error, version;
-            bool registered;
-            uint rva;
-            severity = 2;
-            try
-            {
-                if (!FpsUnlockerEngine.ValidateGameExecutablePath(path, out full, out error) ||
-                    !FpsUnlockerEngine.ResolveFpsRva(Path.Combine(Path.GetDirectoryName(full), "UnityPlayer.dll"),
-                        out rva, out version, out registered, out error))
-                    return "引擎信息：" + DiagLogger.RedactSensitivePaths(error);
-                severity = registered ? 0 : 1;
-                return string.Format("引擎信息：Unity {0}（{1}）| 特征码已就绪 (RVA: 0x{2:X})",
-                    version, registered ? "已登记版本" : "未登记版本", rva);
-            }
-            catch (Exception ex) { return "引擎信息：" + DiagLogger.RedactSensitivePaths(ex.Message); }
+            var pathUtf8 = NativeCore.ToUtf8Null(path ?? string.Empty);
+            int sev = 2;
+            int st = NativeCore.CallUtf8((byte[] b, uint c, out uint l) =>
+                NativeCore.pp_describe_engine(pathUtf8, out sev, b, c, out l), out string res, 1024);
+            severity = sev;
+            return st == NativeCore.PP_OK ? res : "引擎信息：读取失败。";
         }
 
         internal static string ApplyOptions(AppConfig config, string id, int mode, bool custom,
             int width, int height, int hz, bool desktop, int priority, bool close, bool lower, int background)
         {
-            if (!Enum.IsDefined(typeof(WindowMode), mode) || priority < -1 || priority > 1 ||
-                width < 640 || width > 32768 || height < 480 || height > 32768 ||
-                hz < 2 || hz > 2000 || !AppConfig.IsValidFps(background)) return "设置超出允许范围。";
-            MonitorTarget monitor = id == null ? null : DisplayManager.Find(id);
-            if (monitor == null) return "显示器已断开，请重新打开设置并选择。";
-            if (custom && !DisplayManager.Modes(monitor).Exists(m =>
-                m.Width == width && m.Height == height && m.Hz == hz))
-                return "不支持此显示模式，请检查尺寸和刷新率。";
-            if (custom && !desktop && (mode == 0 || mode == 3))
-                return "请选择窗口或独占模式，或允许临时切换系统显示模式。";
-            config.WindowMode = (WindowMode)mode;
-            config.MonitorId = monitor.Id;
-            config.CustomMode = custom;
-            config.ChangeDesktop = custom && desktop;
-            config.Width = width;
-            config.Height = height;
-            config.Refresh = hz;
-            config.Priority = priority;
-            config.AutoClose = close;
-            config.ReduceBackground = lower;
-            config.BackgroundFps = background;
-            return null;
+            var errBuf = new byte[1024];
+            int st = NativeCore.pp_config_apply_options(
+                config.Handle,
+                NativeCore.ToUtf8Null(id),
+                mode,
+                custom ? 1u : 0u,
+                width,
+                height,
+                hz,
+                desktop ? 1u : 0u,
+                priority,
+                close ? 1u : 0u,
+                lower ? 1u : 0u,
+                background,
+                errBuf, (uint)errBuf.Length, out uint errLen);
+            if (st == NativeCore.PP_OK) return null;
+            return errLen > 0 ? NativeCore.DecodeUtf8(errBuf, errLen) : "设置超出允许范围。";
         }
 
         internal async void Toggle()
@@ -246,18 +426,19 @@ namespace PetitPlanetFpsUnlocker
                 if (key == null) Pause();
                 Interlocked.Increment(ref _discoveryEpoch);
                 Refresh(_engine.State);
-                UpdateStatus("已结束本次管理，未确认游戏退出，未关闭游戏。", false, true);
+                UpdateStatus("已结束本次管理，游戏是否退出尚未确认。", false, true);
             }
             else if (_engine.IsRunning)
             {
                 _discovery.Stop(_engine.ActiveGameKey);
                 Stopping = true;
+                bool stopped = false;
+                string recoveryFailure = null;
                 NotifyChanged();
                 UpdateStatus("正在停止管理…", false, false);
                 try
                 {
-                    string recoveryFailure = null;
-                    bool stopped = await Task.Run(() => _engine.StopMonitoring(out recoveryFailure));
+                    stopped = await Task.Run(() => _engine.StopMonitoring(out recoveryFailure));
                     if (!ClosedUi)
                     {
                         if (!stopped)
@@ -269,7 +450,12 @@ namespace PetitPlanetFpsUnlocker
                     }
                 }
                 catch (Exception ex) { if (!ClosedUi) UpdateStatus(ex.Message, true, false); }
-                finally { Stopping = false; NotifyChanged(); }
+                finally
+                {
+                    Stopping = false;
+                    NotifyChanged();
+                    if (!ClosedUi) StopCompleted?.Invoke(stopped && string.IsNullOrEmpty(recoveryFailure));
+                }
             }
             else Manual();
         }
@@ -278,7 +464,7 @@ namespace PetitPlanetFpsUnlocker
         internal async Task ScanAsync(bool initial, Func<string> find = null)
         {
             if (AppLifetime.Offline || Closing || Stopping) return;
-            if (_scanning || _discovering || _isLaunching || _engine.IsRunning || ClosedUi) return;
+            if (_scanning || _discovering || _isLaunching || AnyLiveSession() || ClosedUi) return;
             _scanning = true; NotifyChanged();
             int epoch = _discoveryEpoch;
             string input = PathText();
@@ -290,7 +476,7 @@ namespace PetitPlanetFpsUnlocker
                     if (initial && FpsUnlockerEngine.ValidateGameExecutablePath(input, out selected, out error)) return "";
                     return (find ?? GameDiscovery.FindInstallation)();
                 });
-                if (ClosedUi || epoch != _discoveryEpoch || input != PathText() || path == "" || _engine.IsRunning) return;
+                if (ClosedUi || epoch != _discoveryEpoch || input != PathText() || path == "" || AnyLiveSession()) return;
                 Installed(path);
             }
             catch (Exception ex) { if (!ClosedUi) UpdateStatus(ex.Message, true, false); }
@@ -302,7 +488,7 @@ namespace PetitPlanetFpsUnlocker
         internal async Task DiscoverAsync(bool manual, bool startup, FindCandidate find, Func<GameCandidate, ModuleResult> inspect)
         {
             if (AppLifetime.Offline || Closing || Stopping) return;
-            if (ClosedUi || !Active() || _scanning || _discovering || _isLaunching || _engine.IsRunning || _engine.State == EngineState.MonitoringError ||
+            if (ClosedUi || !Active() || _scanning || _discovering || _isLaunching || _config.UnlockMultiInstance || AnyLiveSession() || _engine.State == EngineState.MonitoringError ||
                 (!manual && !startup && !_config.AutoAttach)) return;
             _discovering = true;
             _manualDiscovery = manual;
@@ -310,13 +496,13 @@ namespace PetitPlanetFpsUnlocker
             try
             {
                 int epoch = _discoveryEpoch;
-                var request = _config.Snapshot();
+                using var request = _config.Snapshot();
                 string path = PathText();
                 string error = null;
                 var watch = System.Diagnostics.Stopwatch.StartNew();
                 ModuleResult failure = new ModuleResult();
                 GameCandidate game = await Task.Run(() => find(out error, out failure));
-                if (ClosedUi || epoch != _discoveryEpoch || !Active() || _engine.IsRunning) return;
+                if (ClosedUi || epoch != _discoveryEpoch || !Active() || AnyLiveSession()) return;
                 if (game == null)
                 {
                     _discovery.BeginObservation(null);
@@ -380,14 +566,15 @@ namespace PetitPlanetFpsUnlocker
                 _discovery.Handled(game);
                 if (!_manualDiscovery) { _manualDiscovery = true; NotifyChanged(); }
                 string prompt = null;
+                CancellationToken cancelToken = CurrentCancelToken();
                 Func<bool> cancelled = () => epoch != Volatile.Read(ref _discoveryEpoch);
                 UpdateStatus("正在核验游戏 PID " + game.Pid, false, false);
-                bool ok = await Task.Run(() => _engine.Attach(game, path, !manual, null, out prompt, out error, cancelled, request));
+                bool ok = await Task.Run(() => _engine.Attach(game, path, !manual, null, out prompt, out error, cancelToken, request));
                 if (ClosedUi || cancelled()) return;
                 if (!ok)
                 {
                     if (!manual || prompt == null || !Confirm("核实签名", DiagLogger.RedactSensitivePaths(error) + "\n仅在信任这两个文件时确认接管。") ||
-                        !await Task.Run(() => _engine.Attach(game, path, false, prompt, out prompt, out error, cancelled, request)))
+                        !await Task.Run(() => _engine.Attach(game, path, false, prompt, out prompt, out error, cancelToken, request)))
                     {
                         if (!ClosedUi && !cancelled()) UpdateStatus(error ?? "已取消接管。", true, false);
                         return;
@@ -415,6 +602,9 @@ namespace PetitPlanetFpsUnlocker
             return true;
         }
 
+        internal static string BuildArguments(AppConfig request, bool multi) =>
+            multi ? request.LaunchArgs : request.LaunchArgs + DisplayManager.LaunchArguments(request);
+
         internal async Task Launch()
         {
             if (AppLifetime.Offline || Closing || Stopping) return;
@@ -423,19 +613,21 @@ namespace PetitPlanetFpsUnlocker
                 UpdateStatus("正在核验安装路径或进程，请稍后再试。", false, true);
                 return;
             }
+            bool multi = _config.UnlockMultiInstance;
+            int count = multi ? Math.Clamp(_config.MultiInstanceCount, 1, 10) : 1;
             EngineState currentState = _engine.State;
             if (CanSubmit != null && !CanSubmit()) return;
-            if (_isLaunching || _engine.IsRunning ||
+            if (_isLaunching || AnyLiveSession() ||
                 currentState == EngineState.Launching ||
                 currentState == EngineState.Initializing ||
-                currentState == EngineState.Monitoring)
+                currentState == EngineState.Monitoring || (multi && AnyOccupied()))
             {
                 Restore();
-                Notify("提示","游戏已经在运行中，可以实时修改目标帧率。");
+                Notify("提示", multi ? "已有实例正在运行或等待处理，请先关闭现有实例。" : "游戏已经在运行中，可以实时修改目标帧率。");
                 return;
             }
 
-            if (currentState == EngineState.MonitoringError)
+            if (!multi && currentState == EngineState.MonitoringError)
             {
                 string retryError = null;
                 _isLaunching = true; NotifyChanged();
@@ -451,9 +643,16 @@ namespace PetitPlanetFpsUnlocker
                 return;
             }
 
-            _isLaunching = true; NotifyChanged();
+            var batch = multi ? new List<OwnedSession>(count) : null;
+            bool committed = false;
+            string failure = null;
+            bool declined = false;
+            int epoch = _discoveryEpoch;
+            bool Cancelled() => epoch != Volatile.Read(ref _discoveryEpoch) || Closing || ClosedUi;
+            _isLaunching = true;
             try
             {
+                NotifyChanged();
                 Commit();
 
                 string selectedPath, pathError;
@@ -467,55 +666,126 @@ namespace PetitPlanetFpsUnlocker
                 Save();
                 if (CanSubmit != null && !CanSubmit()) return;
 
-                var request = _config.Snapshot();
-                int epoch = _discoveryEpoch;
-                Func<bool> cancelled = () => epoch != Volatile.Read(ref _discoveryEpoch);
-                string arguments;
-                try { arguments = request.LaunchArgs + DisplayManager.LaunchArguments(request); }
-                catch (IOException ex) { UpdateStatus(ex.Message, true, false); return; }
-                var outcome = new FpsUnlockerEngine.LaunchOutcome();
-                string promptIdentity = null, err = null;
-                bool ok = await Task.Run(() => _engine.StartLaunchAttempt(selectedPath, arguments, null, out promptIdentity, out err, request, cancelled, outcome));
-                if (IgnoreLaunchResult(cancelled(), ok, outcome.Created)) return;
-
-                if (!ok && promptIdentity != null)
+                using var request = _config.Snapshot();
+                if (multi)
                 {
-                    Restore();
-                    string prompt = string.Format(
-                        "{0}\n\n" +
-                        "说明：仅当您确认 PetitPlanet.exe 与 UnityPlayer.dll 均为可信原版文件时选择“是”继续（此确认仅对本次启动有效，不会写入配置文件，且不会跳过 PE、特征码、初始值及内存边界校验）。",
-                        DiagLogger.RedactSensitivePaths(err));
-
-                    bool approved = Confirm("数字签名状态确认",prompt);
-                    if (ClosedUi || Closing || cancelled()) return;
-                    if (!approved)
+                    // Extra engine wrappers are created lazily and retained so per-instance targets and
+                    // monitors stay independent. Every launch starts from the configured default FPS;
+                    // individual targets can then be changed from the instance list.
+                    EnsureEngines(count, _config);
+                    for (int i = 0; i < count; i++)
                     {
-                        UpdateStatus("已取消启动未确认数字签名状态的程序。", isError: false, isWarning: true);
-                        return;
+                        var target = EngineAt(i);
+                        target.Options = _config;
+                        target.TargetFps = AppConfig.ClampFps(request.TargetFps);
+                    }
+                }
+
+                CancellationToken cancelToken = CurrentCancelToken();
+                string arguments;
+                try { arguments = BuildArguments(request, multi); }
+                catch (IOException ex) { UpdateStatus(ex.Message, true, false); return; }
+
+                string approvedForRun = null;
+                for (int i = 0; i < count; i++)
+                {
+                    if (Cancelled()) return;
+                    FpsUnlockerEngine targetEngine = EngineAt(i);
+                    if (multi) UpdateDynamicStatus(LaunchProgress(i + 1, count), false, false);
+                    string promptIdentity = null, err = null;
+
+                    async Task<bool> Attempt(string approval)
+                    {
+                        var outcome = new FpsUnlockerEngine.LaunchOutcome();
+                        // Launch is dispatcher-serialized. A created child owns precisely
+                        // the next generation, including failed handoff before worker start.
+                        long expected = multi ? targetEngine.SessionGeneration + 1 : 0;
+                        try
+                        {
+                            bool success = await Task.Run(() => targetEngine.StartLaunchAttempt(selectedPath, arguments,
+                                approval, out promptIdentity, out err, request, cancelToken, outcome));
+                            if (!multi && IgnoreLaunchResult(Cancelled(), success, outcome.Created)) return false;
+                            return success;
+                        }
+                        finally
+                        {
+                            if (multi && outcome.Created) batch.Add(new(targetEngine, expected));
+                        }
                     }
 
-                    ok = await Task.Run(() => _engine.StartLaunchAttempt(selectedPath, arguments, promptIdentity, out promptIdentity, out err, request, cancelled, outcome));
-                    if (IgnoreLaunchResult(cancelled(), ok, outcome.Created)) return;
+                    bool ok = await Attempt(approvedForRun);
+                    if (Cancelled()) return;
+                    if (!ok && promptIdentity != null)
+                    {
+                        Restore();
+                        string prompt = string.Format(
+                            "{0}\n\n" +
+                            "说明：仅当您确认 PetitPlanet.exe 与 UnityPlayer.dll 均为可信原版文件时选择“是”继续（此确认仅对本次启动有效，不会写入配置文件，且不会跳过 PE、特征码、初始值及内存边界校验）。",
+                            DiagLogger.RedactSensitivePaths(err));
+
+                        bool approved = Confirm("数字签名状态确认", prompt);
+                        if (Cancelled()) return;
+                        if (!approved)
+                        {
+                            declined = true;
+                            failure = "已取消多开启动。";
+                            if (!multi) UpdateStatus("已取消启动未确认数字签名状态的程序。", false, true);
+                            return;
+                        }
+                        string approvedThis = promptIdentity;
+                        ok = await Attempt(approvedThis);
+                        if (Cancelled()) return;
+                        if (ok) approvedForRun = approvedThis;
+                    }
+                    if (!ok)
+                    {
+                        failure = DiagLogger.RedactSensitivePaths(err ?? "启动失败。");
+                        if (!multi)
+                        {
+                            UpdateStatus("错误：" + failure, true, false);
+                            Notify("启动失败", failure);
+                        }
+                        return;
+                    }
+                    Refresh(targetEngine.State);
+                    if (multi && batch.Exists(s => s.Engine.State == EngineState.MonitoringError))
+                    {
+                        failure = "多开启动未完成。";
+                        return;
+                    }
                 }
-
-                if (!ok)
-                {
-                    UpdateStatus("错误：" + err, isError: true, isWarning: false);
-                    Notify("启动失败", DiagLogger.RedactSensitivePaths(err));
-                    return;
-                }
-
-                Refresh(_engine.State);
-
-                if (request.MinimizeOnLaunch)
-                    Hide();
+                if (Cancelled()) return;
+                if (request.MinimizeOnLaunch) Hide();
+                committed = true;
             }
-            catch (Exception ex) { if (!ClosedUi) UpdateStatus(ex.Message, true, false); }
+            catch (Exception ex)
+            {
+                failure = DiagLogger.RedactSensitivePaths(ex.Message);
+                if (!multi && !ClosedUi) UpdateStatus(failure, true, false);
+            }
             finally
             {
-                _isLaunching = false; NotifyChanged();
+                try
+                {
+                    if (multi && !committed && (batch.Count != 0 || failure != null || Cancelled()))
+                    {
+                        // Rolled-back launch sessions must never trigger auto-quit even if GameExited
+                        // callbacks drain onto the dispatcher after _isLaunching clears.
+                        foreach (var rolled in batch) SuppressAutoQuit(rolled.Engine, rolled.Generation);
+                        var summary = await SettleAsync(batch);
+                        rollbackUnconfirmed = Closing && (summary.Failed != 0 || summary.Pending != 0);
+                        if (!ClosedUi)
+                        {
+                            bool cancelled = Cancelled() || declined;
+                            var detail = RollbackStatus(cancelled ? "已取消多开启动。" : failure ?? "多开启动未完成。", summary);
+                            UpdateDynamicStatus(detail, !cancelled || summary.Failed != 0, cancelled || summary.Pending != 0);
+                            if (!Closing)
+                                Notify(cancelled ? "已取消多开启动。" : "多开启动失败", detail());
+                        }
+                    }
+                }
+                finally { _isLaunching = false; NotifyChanged(); }
             }
         }
-
     }
 }

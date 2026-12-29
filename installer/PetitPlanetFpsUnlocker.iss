@@ -1,5 +1,5 @@
 ﻿; Pass /DStage=<absolute payload directory> /DHelper=<absolute helper EXE>
-; /DManifest=<absolute managed-file list> /DVersion=1.0.4 /O<absolute output directory> to ISCC.
+; /DManifest=<absolute managed-file list> /DVersion=1.1.0 /O<absolute output directory> to ISCC.
 #define Product "PetitPlanetFpsUnlocker"
 #define Identity "5AE36283-B01D-4DEF-8C19-6139730E0D85"
 #define Display Version
@@ -36,9 +36,9 @@ LanguageDetectionMethod=uilanguage
 CloseApplications=no
 RestartApplications=no
 RestartIfNeededByRun=no
-SetupMutex=PetitPlanetFpsUnlocker_104_Setup
+SetupMutex=PetitPlanetFpsUnlocker_110_Setup
 AppMutex=PetitPlanetFpsUnlocker_SingleInstance_Mutex
-Compression=lzma2
+Compression=lzma2/ultra64
 SolidCompression=yes
 
 [Languages]
@@ -262,7 +262,7 @@ var
   Desktop, Runtime: Integer;
   RebootPending, TimedOut: Boolean;
   OldRegExists, RecoveryMode, RecoveryConfirmed: Boolean;
-  OldDisplayName, OldDisplayVersion, OldInstallLocation, OldAppPath, OldUninstallString: String;
+  OldDisplayName, OldDisplayVersion, OldInstallLocation, OldAppPath, OldUninstallString, OldUninstallStem: String;
   OldPrevState, CustomExitCode: Integer;
   DirNoteLabel: TNewStaticText;
 
@@ -402,10 +402,32 @@ begin
             ((Old = New) and (Iteration <= 2147483647));
 end;
 
-function InspectRegistrationState(RegExists: Boolean; const DName, Loc, AppPath: String): Integer;
+function TryExtractUninstallStem(const CleanLoc, Uninst: String; var Stem: String): Boolean;
 var
-  CleanLoc, CleanAppPath: String;
+  Prefix, Digits, Suffix: String;
+  LocLen: Integer;
 begin
+  Result := False;
+  Stem := '';
+  LocLen := Length(CleanLoc);
+  if Length(Uninst) <> LocLen + 15 then exit;
+  Prefix := '"' + CleanLoc + '\unins';
+  if CompareText(Copy(Uninst, 1, LocLen + 7), Prefix) <> 0 then exit;
+  Digits := Copy(Uninst, LocLen + 8, 3);
+  if (Digits[1] < '0') or (Digits[1] > '9') or
+     (Digits[2] < '0') or (Digits[2] > '9') or
+     (Digits[3] < '0') or (Digits[3] > '9') then exit;
+  Suffix := Copy(Uninst, LocLen + 11, 5);
+  if CompareText(Suffix, '.exe"') <> 0 then exit;
+  Stem := 'unins' + Digits;
+  Result := True;
+end;
+
+function InspectRegistrationState(RegExists: Boolean; const DName, Loc, AppPath, Uninst: String; var OutStem: String): Integer;
+var
+  CleanLoc, CleanAppPath, Stem: String;
+begin
+  OutStem := '';
   if not RegExists then begin Result := 0; exit; end;
   if not MatchesProductIdentity(DName) then begin Result := 38; exit; end;
   CleanLoc := RemoveBackslashUnlessRoot(Trim(Loc));
@@ -415,14 +437,15 @@ begin
     if CompareText(CleanLoc, CleanAppPath) <> 0 then begin Result := 38; exit; end;
   end;
   if (Loc <> Trim(Loc)) or (AppPath <> Trim(AppPath)) or
-     (CompareText(OldUninstallString, '"' + CleanLoc + '\unins000.exe"') <> 0) then begin Result := 38; exit; end;
-  Result := Check('inspect-prev ' + QuoteArg(CleanLoc));
+     (not TryExtractUninstallStem(CleanLoc, Uninst, Stem)) then begin Result := 38; exit; end;
+  OutStem := Stem;
+  Result := Check('inspect-prev ' + QuoteArg(CleanLoc) + ' ' + Stem);
 end;
 
 function VerifyStateUnchanged(const Stage: String): Boolean;
 var
   CurExists: Boolean;
-  CurName, CurVer, CurLoc, CurAppPath, CurUninst: String;
+  CurName, CurVer, CurLoc, CurAppPath, CurUninst, CurStem: String;
   CurState: Integer;
 begin
   ReadCurrentRegistration(CurExists, CurName, CurVer, CurLoc, CurAppPath, CurUninst);
@@ -438,8 +461,8 @@ begin
     exit;
   end;
   if OldRegExists then begin
-    CurState := InspectRegistrationState(CurExists, CurName, CurLoc, CurAppPath);
-    if CurState <> OldPrevState then begin
+    CurState := InspectRegistrationState(CurExists, CurName, CurLoc, CurAppPath, CurUninst, CurStem);
+    if (CurState <> OldPrevState) or (CompareText(CurStem, OldUninstallStem) <> 0) then begin
       Log(Format('stage=%s reason=DirStateChanged prev=%s(%d) cur=%s(%d)', [
         Stage, PrevReasonName(OldPrevState), OldPrevState, PrevReasonName(CurState), CurState]));
       RecoveryConfirmed := False;
@@ -490,7 +513,7 @@ begin
       ErrorText := CustomMessage('UpgradePathMismatch');
       exit;
     end;
-    Code := Check('upgrade ' + QuoteArg(Path));
+    Code := Check('upgrade ' + QuoteArg(Path) + ' ' + OldUninstallStem);
     if Code <> 0 then begin
       Log(Format('stage=%s reason=UpgradeDestRejected code=%d', [Stage, Code]));
       ErrorText := DestReasonMessage(Code);
@@ -530,7 +553,7 @@ begin
     exit;
   end;
   ExtractTemporaryFile('RuntimeCheck.exe');
-  OldPrevState := InspectRegistrationState(OldRegExists, OldDisplayName, OldInstallLocation, OldAppPath);
+  OldPrevState := InspectRegistrationState(OldRegExists, OldDisplayName, OldInstallLocation, OldAppPath, OldUninstallString, OldUninstallStem);
   Log(Format('stage=InitializeSetup prevState=%s(%d) regExists=%d', [
     PrevReasonName(OldPrevState), OldPrevState, Ord(OldRegExists)]));
   if (not OldRegExists) or (OldPrevState = 30) then begin

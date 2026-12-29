@@ -62,6 +62,46 @@ public sealed partial class PresetPanel : Panel
     }
 }
 
+public sealed partial class ColumnPanel : Panel
+{
+    public double MaxColumnWidth { get; set; } = 920;
+
+    // HeaderHost has one child. BodyHost owns the current page and any visited siblings.
+    private FrameworkElement current;
+
+    internal void ShowPage(FrameworkElement page)
+    {
+        if (ReferenceEquals(current, page)) return;
+        if (current != null) current.Visibility = Visibility.Collapsed;
+        current = page;
+        if (page.Parent == null) Children.Add(page);
+        else page.Visibility = Visibility.Visible;
+    }
+
+    private UIElement ActiveChild => current ?? (Children.Count == 0 ? null : Children[0]);
+
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        double availW = double.IsFinite(availableSize.Width) ? availableSize.Width : MaxColumnWidth;
+        double colW = Math.Min(availW, MaxColumnWidth);
+        var child = ActiveChild;
+        child?.Measure(new Size(colW, availableSize.Height));
+        double height = child?.DesiredSize.Height ?? 0;
+        return new Size(double.IsFinite(availableSize.Width) ? availableSize.Width : colW, height);
+    }
+
+    protected override Size ArrangeOverride(Size finalSize)
+    {
+        double colW = Math.Min(finalSize.Width, MaxColumnWidth);
+        // Split the unused physical pixels evenly before returning to layout units.
+        double scale = XamlRoot?.RasterizationScale ?? 1.0;
+        double spare = Math.Round(Math.Max(0, finalSize.Width - colW) * scale);
+        double x = Math.Floor(spare / 2) / scale;
+        ActiveChild?.Arrange(new Rect(x, 0, colW, finalSize.Height));
+        return finalSize;
+    }
+}
+
 public sealed partial class StandardWindow : Window
 {
     internal static nint CurrentHandle { get; private set; }
@@ -78,21 +118,25 @@ public sealed partial class StandardWindow : Window
     private readonly DispatcherTimer save = new() { Interval=TimeSpan.FromMilliseconds(450) };
     private readonly UiContract.VisibilityTracker visibilityTracker = new();
     private readonly Microsoft.UI.Dispatching.DispatcherQueue queue;
-    private bool ready, closed, closing, updating, dirty, conflict, pathReady, polling, quitPending, inQuit;
+    private bool ready, closed, closing, updating, dirty, conflict, pathReady, polling, inQuit;
+    private int renderPending;
+    private string currentPageKey = "Home";
+    private bool windowHidden, deferredRenderWhileHidden, lastPrimaryRunning;
+    private bool gamePageDirty = true, homePageDirty = true, ratePageDirty = true, logsPageDirty = true;
+    private double lastHeaderRightInset;
+    private FpsUnlockerEngine.EngineStateSnapshot[] renderSnapshots = new FpsUnlockerEngine.EngineStateSnapshot[1];
     private int modalDepth;
     private bool modal => modalDepth > 0;
     private int scanId;
     private bool paused;
-    private UiContract.Tick PendingTick => UiContract.NextTick(DemoP201?demo:engine.State,config.AutoAttach,paused,
-        modal||conflict||commands.Busy);
-    private void Trace(string step)=>UiContract.Trace(step,config.TargetFps,fps.Text);
+    private void Trace(string step) { if(Demo) UiContract.Trace(step,config.TargetFps,fps.Text); }
     private string failure, lastMessage, lastRawMessage;
     private string activeRecoveryWarning;
     private long activeRecoveryGeneration;
     private string activePriorityWarning;
     private long activePriorityGeneration;
     private Func<string> lastStatusProvider;
-    private bool lastNoticeError, lastNoticeWarn;
+    private bool lastNoticeError, lastNoticeWarn, noticeShowingConflict;
     private EngineState demo;
     private WindowVisibility demoVisibility = WindowVisibility.Visible;
     private int demoRenderCount;
@@ -110,10 +154,9 @@ public sealed partial class StandardWindow : Window
         Version.Text=ProductInfo.Title+"   ·   MIT License";
         InitChrome();
         engine.Options=config;
-        engine.TargetFps=config.TargetFps;
         commands=new SessionCommands(config,engine) {
             Closed=()=>closed, Active=()=>!modal&&!closing&&!conflict, PathText=()=>path.Text, Arguments=()=>args.Text,
-            Status=Status, Refresh=_=>Render(), Changed=Render, Pause=()=>{paused=true;Render();}, Installed=Install,
+            Status=Status, DynamicStatus=StatusDynamic, Refresh=_=>Render(), Changed=Render, Pause=()=>{paused=true;Render();}, Installed=Install,
             Commit=Commit, Save=SaveNow, Hide=()=>HideToTray(false), Restore=Restore, Confirm=Prompt,
             CanSubmit=()=>ValidInput()&&!conflict, Notify=(t,m)=>{
                 SetModal(true);
@@ -121,11 +164,13 @@ public sealed partial class StandardWindow : Window
                 finally{SetModal(false);}
             }
         };
+        var initial=config.ReadFieldsSnapshot();
         path.Text=config.GamePath??"";
         args.Text=config.LaunchArgs??"";
-        Auto.IsOn=config.AutoAttach;
-        Minimize.IsChecked=config.MinimizeOnLaunch;
-        ToTray.IsChecked=config.MinimizeToTrayOnClose;
+        engine.TargetFps=initial.TargetFps;
+        Auto.IsOn=initial.AutoAttach;
+        Minimize.IsChecked=initial.MinimizeOnLaunch;
+        ToTray.IsChecked=initial.MinimizeToTrayOnClose;
         path.TextChanged+=(_,_)=>{
             commands.Cancel(); scanId++; pathReady=false;
             EngineInfo.Text="尚未读取引擎信息。"; Render();
@@ -140,38 +185,66 @@ public sealed partial class StandardWindow : Window
             polling=true;
             try
             {
-                switch(PendingTick)
+                var cfg=config.ReadFieldsSnapshot();
+                var primarySnap=Demo?default:engine.CaptureStatus();
+                bool hasSecondaryErrors=!Demo&&cfg.UnlockMultiInstance&&HasSecondaryTrackedErrors();
+                bool hasErrors=!Demo&&(primarySnap.State==EngineState.MonitoringError||hasSecondaryErrors);
+                var primaryState=DemoP201?demo:primarySnap.State;
+                bool trackVis=UiContract.ShouldTrackVisibility(DemoP201,windowHidden,currentPageKey,primarySnap.SessionBackground);
+                var tick=UiContract.NextTick(primaryState,cfg.AutoAttach,paused,
+                    modal||conflict||commands.Busy,cfg.UnlockMultiInstance,hasErrors,
+                    trackVisibility:trackVis);
+                switch(tick)
                 {
-                    case UiContract.Tick.TrackExit: engine.CheckTrackedProcessExited(); break;
+                    case UiContract.Tick.None:
+                        poll.Stop();
+                        break;
+                    case UiContract.Tick.TrackExit:
+                        if(!Demo&&primaryState==EngineState.MonitoringError) engine.CheckTrackedProcessExited();
+                        break;
                     case UiContract.Tick.Visibility:
-                        var snap=Snapshot();
-                        bool visChanged=visibilityTracker.Observe(snap.Running,snap.EffectiveBackgroundLimit,snap.VisibilityState);
-                        if(DemoP201)Trace($"p201-tick-{snap.VisibilityState}-{visChanged}-{demoRenderCount}");
+                        // This branch always represents Monitoring. No page strings or XAML reads needed.
+                        bool active=DemoP201||primarySnap.IsRunning;
+                        var visibility=DemoP201?demoVisibility:primarySnap.Visibility;
+                        int background=DemoP201?30:active?primarySnap.SessionBackground:0;
+                        bool visChanged=visibilityTracker.Observe(active,background,visibility);
+                        if(DemoP201)Trace($"p201-tick-{visibility}-{visChanged}-{demoRenderCount}");
                         if(visChanged){if(DemoP201)Trace("p201-render");Render();}
                         break;
                     case UiContract.Tick.Discover: await Discover(false); break;
                 }
+                if(hasSecondaryErrors)
+                {
+                    bool anyChanged=false;
+                    foreach (var extra in commands.ExtraEngines)
+                        if (extra.State == EngineState.MonitoringError && extra.CheckTrackedProcessExited())
+                            anyChanged = true;
+                    if (anyChanged) ScheduleRender();
+                }
             }
             finally{polling=false;}
         };
-        engine.StateChanged+=_=>Post(Render);
-        engine.StatusReported+=(text,severity)=>{
-            long generation=engine.SessionGeneration;
+        engine.StateChanged+=_=>ScheduleRender();
+        engine.StatusReported+=(text,severity,generation)=>{
             Post(()=>{
-                if(generation!=engine.SessionGeneration)return;
+                FpsUnlockerEngine.EngineStateSnapshot status;
+                try { status=engine.CaptureStatus(); }
+                catch(NativeStateReadException ex) { RejectUnknownExit(ex); return; }
+                if(generation!=status.SessionGeneration)return;
                 if(severity==FpsUnlockerEngine.StatusSeverity.Warning)
                 {
-                    if(engine.LastRecoveryFailure!=null && engine.LastRecoverySessionId==generation && text==engine.LastRecoveryFailure)
+                    var warning=engine.ReadWarnings();
+                    if(warning.recMsg!=null && warning.recGen==generation && text==warning.recMsg)
                     {
                         activeRecoveryWarning=text;
                         activeRecoveryGeneration=generation;
-                        string combined=engine.State==EngineState.UserStopped
+                        string combined=status.State==EngineState.UserStopped
                             ? "已停止管理，游戏将继续运行。\n"+text
                             : text;
                         Status(combined,false,true);
                         return;
                     }
-                    if(engine.LastPriorityWarning!=null && engine.LastPrioritySessionId==generation && text==engine.LastPriorityWarning)
+                    if(warning.priMsg!=null && warning.priGen==generation && text==warning.priMsg)
                     {
                         activePriorityWarning=text;
                         activePriorityGeneration=generation;
@@ -181,7 +254,7 @@ public sealed partial class StandardWindow : Window
                     Status(text,false,true);
                     return;
                 }
-                if(engine.State==EngineState.UserStopped)return;
+                if(status.State==EngineState.UserStopped)return;
                 bool isError=severity==FpsUnlockerEngine.StatusSeverity.Error;
                 if(isError && text!=null && (text.StartsWith("显示设置未应用：",StringComparison.Ordinal) ||
                     text.StartsWith("窗口调整失败：",StringComparison.Ordinal) || text=="未找到可管理的游戏窗口。"))
@@ -190,14 +263,13 @@ public sealed partial class StandardWindow : Window
                     StatusDynamic(()=>Localization.T("显示设置未完全应用。已保留配置，下次启动或接管时重试。")+"\n"+Localization.T(rawText),false,true);
                     return;
                 }
-                if(isError || engine.State!=EngineState.MonitoringError)Status(text,isError,false);
+                if(isError || status.State!=EngineState.MonitoringError)Status(text,isError,false);
             });
         };
-        engine.GameExited+=()=>Post(()=>{if(engine.State==EngineState.GameExited&&engine.CloseAfterExit)
-            {
-                if(modal)quitPending=true;
-                else Quit();
-            }});
+        engine.GameExited+=()=>{
+            if(!TryReadExitIdentity(engine,out long generation,out int epoch))return;
+            Post(()=>MaybeAutoQuit(engine,generation,epoch));
+        };
         sessionProc=SessionMessage;
         windowHandle=WinRT.Interop.WindowNative.GetWindowHandle(this);
         CurrentHandle=windowHandle;
@@ -211,21 +283,26 @@ public sealed partial class StandardWindow : Window
             else Quit();
         };
         Closed+=(_,_)=>{
+            closed=true;
+            poll.Stop();save.Stop();
+            AppLifetime.Unlisten();
             UnbindSidebar();
             RemoveWindowSubclass(windowHandle,sessionProc,1);
             Shell.ActualThemeChanged-=CaptionColors;
             Shell.Loaded-=CaptionColors;
-            AppLifetime.Unlisten();
             logs?.SetActive(false);
             tray?.Dispose();
+            commands?.Dispose();
+            try{engine?.Dispose();}catch(Exception ex){DiagLogger.LogException("Window","CloseEngine",ex);}
+            config?.Dispose();
             if(CurrentHandle==windowHandle)CurrentHandle=0;
-            poll.Stop();save.Stop();
         };
         InitTray();
         AppLifetime.Listen(()=>Post(Restore));
-        Target(config.TargetFps);
+        Target(initial.TargetFps);
         EngineInfo.Text="尚未读取引擎信息。";
         InitOptions();
+        InitMulti(in initial);
         Pages.Children.Clear();
         Nav.DisplayModeChanged+=(_,_)=>{AdaptHeader();UpdateSidebarLabel();};
         Nav.PaneOpened+=(_,_)=>UpdateSidebarLabel();
@@ -233,11 +310,47 @@ public sealed partial class StandardWindow : Window
         Nav.Loaded+=(_,_)=>{
             UpdateSidebarLabel();
             AdaptHeader();
+            SyncHeaderViewport();
             if(Nav.DisplayMode==NavigationViewDisplayMode.Expanded)Nav.IsPaneOpen=true;
         };
+        Body.SizeChanged+=(_,_)=>SyncHeaderViewport();
+        BodyHost.SizeChanged+=(_,_)=>SyncHeaderViewport();
         Nav.SelectionChanged+=Navigate;
         Nav.SelectedItem=NavHome;
-        AppWindow.Changed+=(_,e)=>{if(!closed&&(e.DidVisibilityChange||e.DidPresenterChange))RefreshLogs();};
+        AppWindow.Changed+=(_,e)=>{
+            if(closed)return;
+            if(e.DidVisibilityChange||e.DidPresenterChange)
+            {
+                RefreshLogs();
+                bool nowHidden=!AppWindow.IsVisible||AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized };
+                if(windowHidden && !nowHidden)
+                {
+                    windowHidden=false;
+                    if(deferredRenderWhileHidden)
+                    {
+                        deferredRenderWhileHidden=false;
+                        Render();
+                    }
+                    else
+                    {
+                        if(lastPrimaryRunning && (currentPageKey=="Home" || currentPageKey=="Rate"))
+                        {
+                            if(currentPageKey=="Home")homePageDirty=true;
+                            else ratePageDirty=true;
+                        }
+                        if(!FlushVisiblePage(currentPageKey) && (lastPrimaryRunning || poll.IsEnabled))
+                            SyncPollTimer();
+                    }
+                    SyncHudPollForVisibility();
+                }
+                else if(windowHidden != nowHidden)
+                {
+                    windowHidden=nowHidden;
+                    if(lastPrimaryRunning || poll.IsEnabled) SyncPollTimer();
+                    SyncHudPollForVisibility();
+                }
+            }
+        };
         InitLanguage();
         InitHud();
         ready=true;
@@ -247,8 +360,11 @@ public sealed partial class StandardWindow : Window
                 Shell.RequestedTheme=Shell.RequestedTheme==ElementTheme.Default?
                     (Shell.ActualTheme==ElementTheme.Light?ElementTheme.Dark:ElementTheme.Light):ElementTheme.Default;
         };
-        fps.GotFocus+=(_,_)=>Trace("focus");
-        Choices.Loaded+=(_,_)=>Trace("loaded");
+        if(Demo)
+        {
+            fps.GotFocus+=(_,_)=>Trace("focus");
+            Choices.Loaded+=(_,_)=>Trace("loaded");
+        }
         Render();
         if(warning!=null)Status(warning,false,true);
         Shell.Loaded+=Startup;
@@ -336,8 +452,10 @@ public sealed partial class StandardWindow : Window
     {
         try
         {
-            var icon=Path.Combine(AppContext.BaseDirectory,"Assets","Farm.ico");
-            AppWindow.SetIcon(icon);
+            IntPtr bigIcon=Win32Desktop.LoadEmbeddedAppIcon(small:false,shared:true,hwnd:windowHandle);
+            if(bigIcon!=IntPtr.Zero)AppWindow.SetIcon(Microsoft.UI.Win32Interop.GetIconIdFromIcon(bigIcon));
+            IntPtr smallIcon=Win32Desktop.LoadEmbeddedAppIcon(small:true,shared:true,hwnd:windowHandle);
+            if(smallIcon!=IntPtr.Zero)Win32Desktop.SetWindowSmallIcon(windowHandle,smallIcon);
             if(!AppWindowTitleBar.IsCustomizationSupported())return;
             if(Microsoft.UI.Composition.SystemBackdrops.MicaController.IsSupported())
             {
@@ -364,6 +482,21 @@ public sealed partial class StandardWindow : Window
     private void AdaptHeader()
     {
         PageHeader.Margin=new Thickness(Nav.DisplayMode==NavigationViewDisplayMode.Minimal?58:20,10,20,0);
+    }
+
+    private void SyncHeaderViewport()
+    {
+        if(closed||HeaderHost==null||Body==null||BodyHost==null)return;
+        double bodyW=Body.ActualWidth;
+        double contentW=BodyHost.ActualWidth;
+        if(bodyW<=0||contentW<=0)return;
+        double inset=Math.Max(0,Math.Round(bodyW-contentW));
+        if(inset>64)inset=0;
+        if(Math.Abs(inset-lastHeaderRightInset)>=0.5)
+        {
+            lastHeaderRightInset=inset;
+            HeaderHost.Margin=new Thickness(0,0,inset,0);
+        }
     }
 
     private void CaptionColors(object element,object args)
@@ -440,7 +573,7 @@ public sealed partial class StandardWindow : Window
             bool pendingFps=UiContract.Integer(fps.Text,1,1000,out int requested) && requested!=config.TargetFps;
             if(pendingFps||dirty||conflict||editingOptions||pendingRetry.HasAny||args.Text.Trim()!=config.LaunchArgs)
             {
-                var draft=BuildDraftSnapshot(true,true,out string invalidNotes);
+                using var draft=BuildDraftSnapshot(true,true,out string invalidNotes);
                 if(!draft.PreserveDraft(out _))
                     DiagLogger.LogWarning("UI","Action=Save; Success=false");
                 if(!string.IsNullOrEmpty(invalidNotes))
@@ -513,15 +646,28 @@ public sealed partial class StandardWindow : Window
     private void Navigate(NavigationView sender,NavigationViewSelectionChangedEventArgs e)
     {
         if(e.SelectedItem is not NavigationViewItem item)return;
-        string key=item.Tag as string;
+        string key=item.Tag as string ?? "Home";
+        currentPageKey=key;
         PageTitle.Text=item.Content.ToString();
         if(key=="Display" && ready) RefreshMonitors();
         if(key=="Logs") EnsureLogs();
-        Body.Content=key switch {
+        var targetPage=key switch {
             "Rate"=>PageRate, "Game"=>PageGame, "Display"=>PageDisplay,
             "Perf"=>PagePerf, "Logs"=>PageLogs, "Prefs"=>PagePrefs, _=>PageHome
         };
+        BodyHost.ShowPage(targetPage);
         Body.ChangeView(null,0,null,true);
+        if(ready)
+        {
+            if(lastPrimaryRunning && (key=="Home" || key=="Rate"))
+            {
+                if(key=="Home")homePageDirty=true;
+                else ratePageDirty=true;
+            }
+            if(!FlushVisiblePage(key) && (lastPrimaryRunning || poll.IsEnabled))
+                SyncPollTimer();
+            SyncHudPollForVisibility();
+        }
         if(sender.DisplayMode!=NavigationViewDisplayMode.Expanded)sender.IsPaneOpen=false;
         if(ready&&item.Visibility==Visibility.Visible)item.Focus(FocusState.Programmatic);
         RefreshLogs();
@@ -548,13 +694,20 @@ public sealed partial class StandardWindow : Window
     private void ShowFixtureError()=>
         StatusDynamic(()=>Localization.T("访问被拒绝，已停止监控。")+string.Concat(Enumerable.Repeat(Localization.T("受控错误详情，未执行真实进程操作。"),10)),true,false);
 
-    private SessionView Snapshot()
+    private bool HasSecondaryTrackedErrors()
+    {
+        foreach (var extra in commands.ExtraEngines)
+            if (extra.State == EngineState.MonitoringError) return true;
+        return false;
+    }
+
+    private SessionView Snapshot(in FpsUnlockerEngine.EngineStateSnapshot eng, in AppConfig.ConfigFieldsSnapshot cfg)
     {
         bool configured=!string.IsNullOrWhiteSpace(path.Text);
         if(Demo)return SessionView.Map(demo,configured,pathReady,closing,demo==EngineState.Monitoring,
-            false,30,1234,DemoP201?demoVisibility:WindowVisibility.NotVisible,30,config.TargetFps);
-        return SessionView.Map(engine.State,configured,pathReady,commands.Busy,engine.IsRunning,engine.CanRetryMonitoring,
-            engine.EffectiveFps,engine.ActivePid,engine.Tracker?.State??WindowVisibility.Unknown,engine.SessionBackground,config.TargetFps);
+            false,30,1234,DemoP201?demoVisibility:WindowVisibility.NotVisible,30,cfg.TargetFps);
+        return SessionView.Map(eng.State,configured,pathReady,commands.Busy,eng.IsRunning,eng.CanRetryMonitoring,
+            eng.EffectiveFps,eng.ActivePid,eng.Visibility,eng.SessionBackground,cfg.TargetFps);
     }
     private static void SetText(TextBlock block, string value)
     {
@@ -581,57 +734,237 @@ public sealed partial class StandardWindow : Window
         if (!ReferenceEquals(block.Foreground, value)) block.Foreground = value;
     }
 
+    private void ScheduleRender()
+    {
+        if(closed||closing)return;
+        if(System.Threading.Interlocked.Exchange(ref renderPending,1)!=0)return;
+        queue.TryEnqueue(()=>{
+            System.Threading.Volatile.Write(ref renderPending,0);
+            if(!closed&&!closing)Render();
+        });
+    }
+
+    private void MarkAllPagesDirty()
+    {
+        homePageDirty=ratePageDirty=gamePageDirty=logsPageDirty=true;
+    }
+
+    private void CaptureRenderSnapshots(in AppConfig.ConfigFieldsSnapshot cfg, out int totalEngines, out int liveCount, out bool anyOccupied, out bool hasTrackedErrors)
+    {
+        TryTrimIdleExtraEngines(in cfg);
+        totalEngines=Demo||!cfg.UnlockMultiInstance?1:commands.InstanceCount;
+        if(renderSnapshots.Length!=totalEngines)
+            renderSnapshots=new FpsUnlockerEngine.EngineStateSnapshot[totalEngines];
+
+        FpsUnlockerEngine.EngineStateSnapshot eng;
+        if(Demo)
+        {
+            eng=default;
+        }
+        else
+        {
+            bool needPrimaryText=currentPageKey=="Logs"||lastPrimaryRunning||!hudKnownIdleDisconnected;
+            eng=needPrimaryText?engine.CaptureSnapshot():engine.CaptureStatus();
+            if(!needPrimaryText&&eng.IsRunning)
+                eng=engine.CaptureSnapshot();
+            lastPrimaryRunning=eng.IsRunning;
+        }
+        renderSnapshots[0]=eng;
+
+        liveCount=0;
+        anyOccupied=false;
+        hasTrackedErrors=false;
+        if(!Demo)
+        {
+            if(SessionCommands.HasLiveSession(in eng))liveCount++;
+            if(SessionCommands.IsOccupied(in eng))anyOccupied=true;
+            if(eng.State==EngineState.MonitoringError)hasTrackedErrors=true;
+            for(int i=1;i<totalEngines;i++)
+            {
+                var st=commands.EngineAt(i).CaptureStatus();
+                renderSnapshots[i]=st;
+                if(SessionCommands.HasLiveSession(in st))liveCount++;
+                if(SessionCommands.IsOccupied(in st))anyOccupied=true;
+                if(st.State==EngineState.MonitoringError)hasTrackedErrors=true;
+            }
+        }
+    }
+
+    private bool FlushVisiblePage(string key)
+    {
+        if(!ready||closed||windowHidden)return false;
+        bool need=key switch {
+            "Home"=>homePageDirty,
+            "Rate"=>ratePageDirty,
+            "Game"=>gamePageDirty,
+            "Logs"=>logsPageDirty,
+            _=>false
+        };
+        if(!need)return false;
+        var cfg=config.ReadFieldsSnapshot();
+        CaptureRenderSnapshots(in cfg,out int totalEngines,out int liveCount,out bool anyOccupied,out bool hasTrackedErrors);
+        ref readonly var eng=ref renderSnapshots[0];
+        if(key=="Logs") RenderDisplayInfo(in eng);
+        else
+        {
+            var view=Snapshot(in eng,in cfg);
+            RenderPage(key,in cfg,in eng,in view,totalEngines,liveCount,anyOccupied);
+        }
+        SyncPollTimer(in cfg,in eng,hasTrackedErrors);
+        return true;
+    }
+
+    private string SessionLabel(in SessionView view,in AppConfig.ConfigFieldsSnapshot cfg,int liveCount,bool anyOccupied)
+    {
+        if(!Demo&&cfg.UnlockMultiInstance)
+        {
+            string headline=MultiHeadline(in cfg,liveCount,anyOccupied);
+            if(headline!=null)return headline;
+        }
+        return Localization.T(closing?"正在退出":commands.Stopping?"正在停止":view.Title);
+    }
+
+    private void RenderDisplayInfo(in FpsUnlockerEngine.EngineStateSnapshot eng)
+    {
+        SetText(DisplayInfo,eng.DisplayStatus==null?"":Localization.T(DiagLogger.RedactSensitivePaths(eng.DisplayStatus)));
+        logsPageDirty=false;
+    }
+
+    private void RenderPage(string key,in AppConfig.ConfigFieldsSnapshot cfg,
+        in FpsUnlockerEngine.EngineStateSnapshot eng,in SessionView view,int totalEngines,
+        int liveCount,bool anyOccupied,string label=null)
+    {
+        if(key=="Home")
+        {
+            if(label==null)visibilityTracker.Observe(view.Running,view.EffectiveBackgroundLimit,view.VisibilityState);
+            SetText(SessionState,label??SessionLabel(in view,in cfg,liveCount,anyOccupied));
+            SetText(Limit,Localization.T(view.Limit));
+            SetText(Pid,view.Pid);
+            SetText(Seen,Localization.T(view.Visibility));
+            SetText(BackgroundLimit,view.Background);
+            SetText(HomeValue,cfg.TargetFps+" FPS");
+            homePageDirty=false;
+        }
+        else if(key=="Rate")
+        {
+            if(label==null)visibilityTracker.Observe(view.Running,view.EffectiveBackgroundLimit,view.VisibilityState);
+            string seenText=Localization.T(view.Visibility);
+            SetText(Seen,seenText);
+            SetText(BackgroundLimit,view.Background);
+            SetText(RateVisibility,Localization.T("游戏可见性   ")+seenText+"     ·     "+Localization.T("后台上限")+"   "+view.Background);
+            ratePageDirty=false;
+        }
+        else if(key=="Game")
+        {
+            bool canEditSession=UiContract.CanEditSessionInputs(view.CanEdit,!Demo&&cfg.UnlockMultiInstance,anyOccupied,commands.Stopping,commands.Pending);
+            bool canEditPath=canEditSession&&!Demo;
+            SetEnabled(path,canEditPath);
+            SetEnabled(BrowseButton,canEditPath);
+            SetEnabled(ScanButton,canEditPath);
+            SetEnabled(args,canEditSession);
+            SetTip(path,path.Text);
+            SetText(PathState,Localization.T(pathReady?"路径已识别":path.Text.Length==0?"请选择路径":"路径待检查")
+                +Localization.T("  ·  文件信任按会话核验"));
+            RefreshHudSessionState(in eng,updateUi:true);
+            RenderMulti(in cfg,renderSnapshots,totalEngines,liveCount,anyOccupied);
+            gamePageDirty=false;
+        }
+        else if(key=="Logs") RenderDisplayInfo(in eng);
+    }
+
     private void Render()
     {
         if(!ready||closed)return;
         if(Demo)demoRenderCount++;
-        var view=Snapshot();
+        // Capture consistent config + per-engine snapshots ONCE per Render() cycle:
+        // zero torn reads, zero redundant cross-ABI snapshot loops, zero cross-session caching.
+        AppConfig.ConfigFieldsSnapshot cfg;
+        int totalEngines,liveCount;
+        bool anyOccupied,hasTrackedErrors;
+        try
+        {
+            cfg=config.ReadFieldsSnapshot();
+            CaptureRenderSnapshots(in cfg,out totalEngines,out liveCount,out anyOccupied,out hasTrackedErrors);
+        }
+        catch(NativeStateReadException ex) { RejectUnknownExit(ex); return; }
+        ref readonly var eng=ref renderSnapshots[0];
+        var view=Snapshot(in eng,in cfg);
         visibilityTracker.Observe(view.Running,view.EffectiveBackgroundLimit,view.VisibilityState);
-        string label=closing?"正在退出":commands.Stopping?"正在停止":view.Title;
-        label=Localization.T(label);
-        if(StateLine.Text!=label)
-        {
-            StateLine.Text=label;
-            FrameworkElementAutomationPeer.FromElement(StateLine)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
-        }
-        SetText(SessionState,label);
-        if(Progress.IsActive!=view.Working)Progress.IsActive=view.Working;
-        SetVisibility(Progress,view.Working?Visibility.Visible:Visibility.Collapsed);
-        SetText(Hint,view.Running?"目标调整后，请以最新核验上限为准。":view.Failed?"本次管理已暂停。":
-            view.Working?"正在处理，请稍候…":"");
-        SetText(Limit,view.Limit);
-        SetText(Pid,view.Pid);
-        SetText(Seen,view.Visibility);
-        SetText(BackgroundLimit,view.Background);
-        RefreshSessionLanguage();
-        SetTip(path,path.Text);
+
         bool valid=ValidInput()&&!closing&&!conflict;
-        string launchText=view.Failed&&view.CanLaunch?"重新监控":"启动并解锁";
-        SetContent(Launch,launchText);
+        string launchText=UiContract.ShouldShowRetryLaunch(cfg.UnlockMultiInstance,view.Failed,view.CanLaunch)?"重新监控":"启动并解锁";
         if(trayLaunch.SourceText!=launchText)tray.SetItemText(trayLaunch,launchText);
-        bool launchEnabled=view.CanLaunch&&valid;
-        SetEnabled(Launch,launchEnabled);
+        bool launchEnabled=view.CanLaunch&&valid&&!(cfg.UnlockMultiInstance&&anyOccupied);
         if(trayLaunch.Enabled!=launchEnabled)trayLaunch.Enabled=launchEnabled;
-        SetEnabled(Attach,view.CanAttach&&valid&&config.WindowMode!=WindowMode.Exclusive);
-        SetVisibility(Stop,view.CanEnd||commands.Pending&&commands.Busy?Visibility.Visible:Visibility.Collapsed);
-        SetContent(Stop,view.Failed?"结束管理":view.Working?"取消":"停止管理");
-        SetEnabled(Stop,!commands.Stopping&&!closing);
-        bool canEditPath=view.CanEdit&&!Demo;
-        SetEnabled(path,canEditPath);
-        SetEnabled(BrowseButton,canEditPath);
-        SetEnabled(ScanButton,canEditPath);
-        SetEnabled(args,view.CanEdit);
-        SetText(HomeValue,config.TargetFps+" FPS");
-        SetText(Footnote,conflict?"保存冲突 · 请查看诊断":view.Failed?"核验已停止，未绕过权限检查。":
-            !view.CanEdit?"会话期间路径和启动参数不可改。":config.WindowMode==WindowMode.Exclusive?
-            "独占全屏仅可启动，不能接管。":!valid?"请先修正输入。":dirty?"等待保存…":"");
-        SetText(DisplayInfo,engine.DisplayStatus==null?"":Localization.T(DiagLogger.RedactSensitivePaths(engine.DisplayStatus)));
-        RefreshHudSessionState();
-        if((!Demo||DemoP201)&&!closing)
+
+        bool visibleGamePage=!windowHidden&&currentPageKey=="Game";
+        // Always sync HUD session teardown immediately (never defer disconnect/poll stop when hidden).
+        if(!visibleGamePage)RefreshHudSessionState(in eng,updateUi:false);
+
+        if(windowHidden)
         {
-            if(PendingTick==UiContract.Tick.None)poll.Stop();
-            else if(!poll.IsEnabled)poll.Start();
+            deferredRenderWhileHidden=true;
+            MarkAllPagesDirty();
         }
+        else
+        {
+            string label=SessionLabel(in view,in cfg,liveCount,anyOccupied);
+            if(StateLine.Text!=label)
+            {
+                StateLine.Text=label;
+                FrameworkElementAutomationPeer.FromElement(StateLine)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+            }
+            if(Progress.IsActive!=view.Working)Progress.IsActive=view.Working;
+            SetVisibility(Progress,view.Working?Visibility.Visible:Visibility.Collapsed);
+            SetText(Hint,Localization.T(view.Running?"目标调整后，请以最新核验上限为准。":view.Failed?"本次管理已暂停。":
+                view.Working?"正在处理，请稍候…":""));
+            if(Nav.SelectedItem is NavigationViewItem item && PageTitle.Text!=item.Content.ToString())
+                PageTitle.Text=item.Content.ToString();
+
+            SetContent(Launch,Localization.T(launchText));
+            SetEnabled(Launch,launchEnabled);
+            SetEnabled(Attach,view.CanAttach&&valid&&cfg.WindowMode!=WindowMode.Exclusive&&!cfg.UnlockMultiInstance);
+            bool multiActive=!Demo&&cfg.UnlockMultiInstance&&(liveCount>0||anyOccupied);
+            bool stopVisible=multiActive||view.CanEnd||(commands.Pending&&commands.Busy);
+            string stopText=multiActive
+                ?(commands.Pending?"取消":"全部关闭")
+                :(view.Failed?"结束管理":view.Working?"取消":"停止管理");
+            SetVisibility(Stop,stopVisible?Visibility.Visible:Visibility.Collapsed);
+            SetContent(Stop,Localization.T(stopText));
+            SetEnabled(Stop,!commands.Stopping&&!closing);
+            bool canEditSession=UiContract.CanEditSessionInputs(view.CanEdit,!Demo&&cfg.UnlockMultiInstance,anyOccupied,commands.Stopping,commands.Pending);
+            bool anyFailed=view.Failed||(!Demo&&cfg.UnlockMultiInstance&&hasTrackedErrors);
+            SetText(Footnote,Localization.T(conflict?"保存冲突 · 请查看诊断":anyFailed?"核验已停止，未绕过权限检查。":
+                !canEditSession?"会话期间路径和启动参数不可改。":cfg.WindowMode==WindowMode.Exclusive?
+                "独占全屏仅可启动，不能接管。":!valid?"请先修正输入。":dirty?"等待保存…":""));
+
+            MarkAllPagesDirty();
+            RenderPage(currentPageKey,in cfg,in eng,in view,totalEngines,liveCount,anyOccupied,label);
+        }
+
+        SyncPollTimer(in cfg,in eng,hasTrackedErrors);
+    }
+
+    private void SyncPollTimer(in AppConfig.ConfigFieldsSnapshot cfg, in FpsUnlockerEngine.EngineStateSnapshot eng, bool hasTrackedErrors)
+    {
+        if((!Demo||DemoP201)&&!closing&&!closed)
+        {
+            bool trackVis=UiContract.ShouldTrackVisibility(DemoP201,windowHidden,currentPageKey,eng.SessionBackground);
+            var tick=UiContract.NextTick(DemoP201?demo:eng.State,cfg.AutoAttach,paused,
+                modal||conflict||commands.Busy,cfg.UnlockMultiInstance,hasTrackedErrors,
+                trackVisibility:trackVis);
+            if(tick==UiContract.Tick.None) { if(poll.IsEnabled) poll.Stop(); }
+            else if(!poll.IsEnabled) poll.Start();
+        }
+    }
+
+    private void SyncPollTimer()
+    {
+        if(!ready||closed||closing||(Demo&&!DemoP201))return;
+        var cfg=config.ReadFieldsSnapshot();
+        var eng=Demo?default:engine.CaptureStatus();
+        bool hasErrors=!Demo&&(eng.State==EngineState.MonitoringError||(cfg.UnlockMultiInstance&&HasSecondaryTrackedErrors()));
+        SyncPollTimer(in cfg,in eng,hasErrors);
     }
 
     private bool ValidInput()=>UiContract.Integer(fps.Text,1,1000,out _);
@@ -686,24 +1019,26 @@ public sealed partial class StandardWindow : Window
     private void ChooseTarget(object sender,RoutedEventArgs e)
     {
         string id=(string)((ToggleButton)sender).Tag;
-        Trace("Preset"+id);
+        if(Demo)Trace("Preset"+id);
         Target(int.Parse(id));
     }
     private void Target(int value)
     {
         if(updating||closing)return;
         updating=true;
-        bool changed=value!=config.TargetFps&&commands.SetTarget(value);
-        fps.Text=TargetValue.Text=value.ToString();
+        bool changed=ready && commands.SetTarget(value);
+        string text=value.ToString();
+        fps.Text=TargetValue.Text=text;
         Invalid.Visibility=Visibility.Collapsed;
-        foreach(ToggleButton b in Choices.Children)b.IsChecked=(string)b.Tag==fps.Text;
+        foreach(ToggleButton b in Choices.Children)b.IsChecked=(string)b.Tag==text;
         updating=false;
         if(changed)Trace("target");
         if(ready&&(changed||dirty)){dirty=true;save.Stop();save.Start();}
         Render();
     }
 
-    private void Status(string text,bool error,bool warn)
+    private void Status(string text,bool error,bool warn)=>ApplyStatusRaw(text,error,warn,true,true);
+    private void ApplyStatusRaw(string text,bool error,bool warn,bool updateNotice,bool openNotice)
     {
         if(!Demo && activeRecoveryGeneration!=engine.SessionGeneration)
             activeRecoveryWarning=null;
@@ -715,9 +1050,10 @@ public sealed partial class StandardWindow : Window
         }
         lastStatusProvider=null;
         lastRawMessage=text;
-        ApplyStatus(Localization.T(DiagLogger.RedactSensitivePaths(text??"")),error,warn);
+        ApplyStatus(Localization.T(DiagLogger.RedactSensitivePaths(text??"")),error,warn,updateNotice,openNotice);
     }
-    private void StatusDynamic(Func<string> provider,bool error,bool warn)
+    private void StatusDynamic(Func<string> provider,bool error,bool warn)=>ApplyStatusDynamic(provider,error,warn,true,true);
+    private void ApplyStatusDynamic(Func<string> provider,bool error,bool warn,bool updateNotice,bool openNotice)
     {
         if(!Demo && activeRecoveryGeneration!=engine.SessionGeneration)
             activeRecoveryWarning=null;
@@ -725,9 +1061,9 @@ public sealed partial class StandardWindow : Window
             activePriorityWarning=null;
         lastStatusProvider=provider;
         lastRawMessage=null;
-        ApplyStatus(DiagLogger.RedactSensitivePaths(provider()??""),error,warn);
+        ApplyStatus(DiagLogger.RedactSensitivePaths(provider()??""),error,warn,updateNotice,openNotice);
     }
-    private void ApplyStatus(string message,bool error,bool warn)
+    private void ApplyStatus(string message,bool error,bool warn,bool updateNotice=true,bool openNotice=true)
     {
         if(!Demo && activeRecoveryGeneration!=engine.SessionGeneration)
             activeRecoveryWarning=null;
@@ -746,35 +1082,56 @@ public sealed partial class StandardWindow : Window
         lastMessage=display;
         DetailText.Text=lastMessage;
         trayStatus.Text=lastMessage.Length>65?lastMessage[..64]+"…":lastMessage;
-        Notice.Severity=error?InfoBarSeverity.Error:effectiveWarn?InfoBarSeverity.Warning:InfoBarSeverity.Informational;
-        Notice.Title=Localization.T(error?"错误":effectiveWarn?"提示":"");
-        string recPrefix=Localization.T("恢复未完成，已保留记录。");
-        string noticeMsg=lastMessage.Length>48?lastMessage[..47]+"…":lastMessage;
-        if(hasRecovery && !noticeMsg.Contains(recPrefix))
+        if(updateNotice)
         {
-            int nl=lastMessage.IndexOf('\n');
-            string head=nl>0?lastMessage[..nl]:lastMessage;
-            if(head.Length>28)head=head[..27]+"…";
-            noticeMsg=head+" — "+recPrefix;
-        }
-        Notice.Message=noticeMsg;
-        Notice.IsOpen=error||effectiveWarn;
-        if(conflict && !error && !effectiveWarn)
-        {
-            Notice.Severity=InfoBarSeverity.Warning;
-            Notice.Title=Localization.T("配置未保存");
-            Notice.Message=Localization.T(failure);
-            Notice.IsOpen=true;
+            noticeShowingConflict=false;
+            Notice.Severity=error?InfoBarSeverity.Error:effectiveWarn?InfoBarSeverity.Warning:InfoBarSeverity.Informational;
+            Notice.Title=Localization.T(error?"错误":effectiveWarn?"提示":"");
+            string recPrefix=Localization.T("恢复未完成，已保留记录。");
+            string noticeMsg=lastMessage.Length>48?lastMessage[..47]+"…":lastMessage;
+            if(hasRecovery && !noticeMsg.Contains(recPrefix))
+            {
+                int nl=lastMessage.IndexOf('\n');
+                string head=nl>0?lastMessage[..nl]:lastMessage;
+                if(head.Length>28)head=head[..27]+"…";
+                noticeMsg=head+" — "+recPrefix;
+            }
+            Notice.Message=noticeMsg;
+            Notice.IsOpen=openNotice&&(error||effectiveWarn);
+            if(conflict && !error && !effectiveWarn)
+                ShowConflictNotice(openNotice);
         }
         if(!Notice.IsOpen&&lastMessage.Length>0)ToolTipService.SetToolTip(StateLine,trayStatus.Text);
         Render();
         if(!error&&!effectiveWarn&&lastMessage.Length>0&&!commands.Busy)
             Hint.Text=lastMessage.Length>24?lastMessage[..23]+"…":lastMessage;
     }
-    private void RefreshStatusLanguage()
+    private void ShowConflictNotice(bool open=true)
     {
-        if(lastStatusProvider!=null)StatusDynamic(lastStatusProvider,lastNoticeError,lastNoticeWarn);
-        else if(lastRawMessage!=null)Status(lastRawMessage,lastNoticeError,lastNoticeWarn);
+        noticeShowingConflict=open;
+        Notice.Severity=InfoBarSeverity.Warning;
+        Notice.Title=Localization.T("配置未保存");
+        Notice.Message=Localization.T(failure??"保存配置失败。");
+        Notice.IsOpen=open;
+    }
+    private bool RefreshStatusLanguage()
+    {
+        bool wasOpen=Notice.IsOpen;
+        bool showingConflict=noticeShowingConflict&&conflict;
+        bool rendered=false;
+        if(lastStatusProvider!=null)
+        {
+            ApplyStatusDynamic(lastStatusProvider,lastNoticeError,lastNoticeWarn,!showingConflict,wasOpen);
+            rendered=true;
+        }
+        else if(lastRawMessage!=null)
+        {
+            ApplyStatusRaw(lastRawMessage,lastNoticeError,lastNoticeWarn,!showingConflict,wasOpen);
+            rendered=true;
+        }
+        if(showingConflict||(conflict&&!rendered))
+            ShowConflictNotice(wasOpen);
+        return rendered;
     }
     private void ShowDetails(object sender,RoutedEventArgs e)
     {
@@ -876,7 +1233,9 @@ public sealed partial class StandardWindow : Window
         cleanupWarning=null;
         if(target is RetryTarget.Display or RetryTarget.Background or RetryTarget.Automation)
         {
-            if(!pendingRetry.TryBuildCandidate(target,config,out var candidate,out string valError))
+            bool built=pendingRetry.TryBuildCandidate(target,config,out var candidate,out string valError);
+            using var _cand=candidate;
+            if(!built)
             {
                 OptionError(ToOptionGroup(target),valError);
                 OptionFailure(valError);
@@ -902,7 +1261,9 @@ public sealed partial class StandardWindow : Window
         }
         if(target==RetryTarget.AutoAttach)
         {
-            if(!pendingRetry.TryBuildCandidate(target,config,out var candidate,out _))
+            bool built=pendingRetry.TryBuildCandidate(target,config,out var candidate,out _);
+            using var _cand=candidate;
+            if(!built)
             {
                 retryError="设置超出允许范围。";
                 return false;
@@ -929,7 +1290,9 @@ public sealed partial class StandardWindow : Window
         }
         if(target==RetryTarget.Preferences)
         {
-            if(!pendingRetry.TryBuildCandidate(target,config,out var candidate,out _))
+            bool built=pendingRetry.TryBuildCandidate(target,config,out var candidate,out _);
+            using var _cand=candidate;
+            if(!built)
             {
                 retryError="设置超出允许范围。";
                 return false;
@@ -983,17 +1346,14 @@ public sealed partial class StandardWindow : Window
         pendingRetry.Clear(RetryTarget.Draft);
         if(!failedExternalConflict && !config.WriteBlocked && !pendingRetry.HasAny)
         {
-            if(conflict){Draft.Visibility=Visibility.Collapsed;Notice.IsOpen=false;}
+            if(conflict){Draft.Visibility=Visibility.Collapsed;Notice.IsOpen=false;noticeShowingConflict=false;}
             conflict=false;
             failure=null;
         }
         else if(conflict)
         {
             Draft.Visibility=pendingRetry.HasAny?Visibility.Visible:Visibility.Collapsed;
-            Notice.Severity=InfoBarSeverity.Warning;
-            Notice.Title=Localization.T("配置未保存");
-            Notice.Message=Localization.T(failure??"保存配置失败。");
-            Notice.IsOpen=true;
+            ShowConflictNotice();
         }
         if(config.LastSaveOutcome==AppConfig.SaveOutcome.CommittedCleanupFailed && !string.IsNullOrEmpty(config.LastCleanupWarning))
             Status(config.LastCleanupWarning,false,true);
@@ -1030,7 +1390,7 @@ public sealed partial class StandardWindow : Window
     private string lastSavedDraftPath;
     private bool SaveMergedDraft(bool includeEditingOptions,out string feedback)
     {
-        var draft=BuildDraftSnapshot(true,includeEditingOptions,out string invalidSummary);
+        using var draft=BuildDraftSnapshot(true,includeEditingOptions,out string invalidSummary);
         string conflictPath=config.LastConflictDraftPath;
         string conflictName=null;
         bool hasMatchingConflict=draft.MatchesExistingCopy(conflictPath,out conflictName);
@@ -1076,10 +1436,11 @@ public sealed partial class StandardWindow : Window
     private void Quit()
     {
         if(closing||closed||modal||inQuit)return;
+        if(commands.Stopping){Status("正在停止操作，请稍后再退出。",false,true);return;}
         inQuit=true;
         try
         {
-        quitPending=false;
+        pendingExits.Clear();
         Commit();
         if(!ValidInput()){Restore();Nav.SelectedItem=NavRate;fps.Focus(FocusState.Programmatic);return;}
         if(editingOptions&&!Prompt("未保存的设置","放弃未保存的帧率、显示与自动化编辑并退出？")){Restore();return;}
@@ -1141,12 +1502,14 @@ public sealed partial class StandardWindow : Window
             }
         }
         closing=true;RefreshLogs();
-        poll.Stop();save.Stop();
+        poll.Stop();save.Stop();hudPoll.Stop();
         tray.MenuEnabled=Nav.IsEnabled=false;
         queue.TryEnqueue(async ()=>{
             if(!await commands.ShutdownAsync())
             {
-                closing=false;tray.MenuEnabled=Nav.IsEnabled=true;Restore();Render();RefreshLogs();return;
+                closing=false;tray.MenuEnabled=Nav.IsEnabled=true;Restore();Render();RefreshLogs();
+                if(!Demo&&hudSettings!=null)SyncHudPollTimerState(hudManager.ConnectionState);
+                return;
             }
             SaveBounds();
             closed=true;
@@ -1185,14 +1548,11 @@ public sealed partial class StandardWindow : Window
     }
     private void SetModal(bool open)
     {
-        if(open){modalDepth++;return;}
+        if(open){modalDepth++;if(poll.IsEnabled)SyncPollTimer();return;}
         if(modalDepth>0)modalDepth--;
         if(modalDepth==0)
         {
-            bool pendingQuit=quitPending;
-            quitPending=false;
-            if(!inQuit&&pendingQuit&&engine.State==EngineState.GameExited&&engine.CloseAfterExit)Quit();
-            else Render();
+            if(commands.Stopping || !TryCompleteAutoQuit())Render();
         }
     }
     private void ChooseFile(object sender,RoutedEventArgs e)
@@ -1207,16 +1567,31 @@ public sealed partial class StandardWindow : Window
     private async void StartSession(object sender,RoutedEventArgs e)
     {
         if(Demo){demo=EngineState.Initializing;Render();return;}
+        pendingExits.Clear();
         await commands.Launch();
     }
     private void Adopt(object sender,RoutedEventArgs e)
     {
         if(Demo){demo=EngineState.Monitoring;Render();return;}
+        if(config.UnlockMultiInstance)return;
+        pendingExits.Clear();
         commands.Toggle();
     }
-    private void EndSession(object sender,RoutedEventArgs e)
+    private async void EndSession(object sender,RoutedEventArgs e)
     {
-        if(Demo){demo=EngineState.UserStopped;Notice.IsOpen=false;Render();return;}
+        if(Demo){demo=EngineState.UserStopped;Notice.IsOpen=false;noticeShowingConflict=false;Render();return;}
+        if(config.UnlockMultiInstance&&!commands.Pending)
+        {
+            if(commands.Busy||commands.Stopping||closing)return;
+            if(!commands.AnyOccupied())return;
+            Status("正在关闭全部实例…",false,false);
+            var summary=await commands.CloseInstancesAsync();
+            if(closed||closing)return;
+            if(summary.Confirmed+summary.Failed+summary.Pending>0)
+                StatusDynamic(()=>summary.Describe(),summary.Failed>0,summary.Pending>0||!summary.AllConfirmed);
+            Render();
+            return;
+        }
         commands.Toggle();
     }
     private void Post(Action action)=>queue.TryEnqueue(()=>{if(!closed&&!closing)action();});
@@ -1288,11 +1663,10 @@ public sealed partial class StandardWindow : Window
     }
     private void InitTray()
     {
-        var iconPath=Path.Combine(AppContext.BaseDirectory,"Assets","Farm.ico");
         Win32TrayHost.NotifyIconSender testSender = (Demo && Environment.GetEnvironmentVariable("PP_UI_FORCE_TRAY_FAIL") == "1")
             ? (uint _, ref Win32TrayHost.NOTIFYICONDATAW _) => false
             : null;
-        tray=new Win32TrayHost(windowHandle,iconPath,Title,testSender) { DoubleClicked=Restore };
+        tray=new Win32TrayHost(windowHandle,null,Title,testSender) { DoubleClicked=Restore };
         tray.RegistrationChanged+=ok=>Post(()=>HandleTrayRegistrationChanged(ok));
         trayStatus=tray.AddItem(string.Empty,false,null,false);
         tray.AddItem("显示主窗口",true,Restore);

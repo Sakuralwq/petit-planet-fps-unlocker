@@ -1,0 +1,17 @@
+[package]
+name = "pp-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+build = "build.rs"
+
+[lib]
+name = "petit_planet_core"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+pp-core = { workspace = true, features = ["std"] }
+pp-win32 = { workspace = true, features = ["hud"] }
+pp-multi-host = { path = "../pp-multi-host" }
+windows-sys = { workspace = true, features = ["Win32_Foundation"] }

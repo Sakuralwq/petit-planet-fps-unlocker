@@ -1,6 +1,6 @@
 <Project>
   <!-- Projects share qa/ and target frameworks. Never reuse another project's apphost. -->
-  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Win32Tests' Or '$(MSBuildProjectName)' == 'HudTests' Or '$(MSBuildProjectName)' == 'LogTests'">
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Win32Tests' Or '$(MSBuildProjectName)' == 'HudTests' Or '$(MSBuildProjectName)' == 'LogTests' Or '$(MSBuildProjectName)' == 'AbiInteropTests'">
     <BaseIntermediateOutputPath>obj\$(MSBuildProjectName)\</BaseIntermediateOutputPath>
     <BaseOutputPath>bin\$(MSBuildProjectName)\</BaseOutputPath>
     <DefaultItemExcludes>$(DefaultItemExcludes);obj\**;bin\**</DefaultItemExcludes>

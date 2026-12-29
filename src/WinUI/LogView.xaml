@@ -1,4 +1,4 @@
-<UserControl x:Class="PetitPlanetFpsUnlocker.LogView" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+<UserControl x:Class="PetitPlanetFpsUnlocker.LogView" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="using:PetitPlanetFpsUnlocker">
  <StackPanel Spacing="8">
   <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
    <TextBlock Text="本地日志" Style="{StaticResource Heading}" VerticalAlignment="Center"/>
@@ -21,7 +21,7 @@
    <CheckBox Grid.Column="2" x:Name="Follow" Content="跟随末尾" Click="Resume"/>
   </Grid>
   <ListView x:Name="Rows" Height="242" SelectionMode="Multiple" HorizontalContentAlignment="Stretch" AutomationProperties.Name="脱敏日志" Loaded="HookScroll" Unloaded="UnhookScroll">
-   <ListView.ItemTemplate><DataTemplate><TextBlock Text="{Binding Text}" TextWrapping="Wrap" FontSize="13" Padding="0,5"/></DataTemplate></ListView.ItemTemplate>
+   <ListView.ItemTemplate><DataTemplate x:DataType="local:DisplayLogItem"><TextBlock Text="{x:Bind Text}" TextWrapping="Wrap" FontSize="13" Padding="0,5"/></DataTemplate></ListView.ItemTemplate>
   </ListView>
   <TextBlock x:Name="Feedback" Style="{StaticResource Subtle}" AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="LogStatus"/>
   <StackPanel Orientation="Horizontal" Spacing="6">

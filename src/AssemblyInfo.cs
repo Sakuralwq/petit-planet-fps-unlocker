@@ -17,13 +17,9 @@ namespace PetitPlanetFpsUnlocker
 {
     internal static class ProductInfo
     {
-        internal const string Version = "1.0.4";
+        internal const string Version = "1.1.0";
         internal const string Display = Version;
-#if DISABLE_XAML_GENERATED_MAIN
         internal const string Name = "PetitPlanetFpsUnlocker";
-#else
-        internal const string Name = "PetitPlanetFpsUnlocker Lite";
-#endif
         internal const string Title = Name + " · " + Version;
     }
 }

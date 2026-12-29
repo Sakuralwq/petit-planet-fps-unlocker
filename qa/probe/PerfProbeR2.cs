@@ -306,15 +306,33 @@ internal static class Program
             double cpu1; using (var p = Process.GetProcessById((int)pid)) cpu1 = p.TotalProcessorTime.TotalMilliseconds;
             Native.AnnotateThreads(h, t1.Values);
             long surv = 0, newC = 0; int exited = 0;
+            var active = new List<(uint tid, long dCtx, double dCpu, string mod, string desc)>();
             foreach (var kv in t0) if (!t1.ContainsKey(kv.Key)) exited++;
             foreach (var kv in t1)
             {
-                long d = t0.TryGetValue(kv.Key, out var o) ? (long)kv.Value.ContextSwitches - o.ContextSwitches : kv.Value.ContextSwitches;
-                if (t0.ContainsKey(kv.Key)) surv += d; else newC += d;
+                bool existed = t0.TryGetValue(kv.Key, out var o);
+                long d = existed ? (long)kv.Value.ContextSwitches - o.ContextSwitches : kv.Value.ContextSwitches;
+                long curCpu = kv.Value.Kernel100ns + kv.Value.User100ns;
+                double dCpu = existed ? (curCpu - (o.Kernel100ns + o.User100ns)) / 10000.0 : curCpu / 10000.0;
+                if (existed) surv += d; else newC += d;
+                if (d > 0) active.Add((kv.Key, d, dCpu, kv.Value.Module ?? "?", kv.Value.Desc ?? ""));
+            }
+            long appCtx = 0, imeGpuCtx = 0, osCtx = 0;
+            foreach (var a in active)
+            {
+                string m = a.mod.ToLowerInvariant();
+                if (m.Contains("wetype") || m.Contains("nvwgf") || m.Contains("nvoglv") || m.Contains("nvldumdx") || m.Contains("igdum") || m.Contains("amdxx"))
+                    imeGpuCtx += a.dCtx;
+                else if (m.Contains("petitplanet") || m.Contains("petit_planet") || m.Contains("coreclr") || m.Contains("clr.dll") || m.Contains("mscorwks"))
+                    appCtx += a.dCtx;
+                else
+                    osCtx += a.dCtx;
             }
             Console.WriteLine($"WindowSec={sw.Elapsed.TotalSeconds:F2} Threads={t0.Count}->{t1.Count}(exited={exited}) Handles={h0}->{h1}");
             Console.WriteLine($"CpuDeltaMs={cpu1 - cpu0:F1} IoROpsDelta={io1.ReadOperationCount - io0.ReadOperationCount} IoWOpsDelta={io1.WriteOperationCount - io0.WriteOperationCount}");
-            Console.WriteLine($"CtxSw: surviving={surv} new={newC} total={surv + newC} rate={(surv + newC) / sw.Elapsed.TotalSeconds:F1}/s");
+            Console.WriteLine($"CtxSw: surviving={surv} new={newC} total={surv + newC} rate={(surv + newC) / sw.Elapsed.TotalSeconds:F1}/s app={appCtx} ime_gpu={imeGpuCtx} os={osCtx}");
+            foreach (var a in active.OrderByDescending(x => x.dCtx).Take(8))
+                Console.WriteLine($"  Thread tid={a.tid} dCtx={a.dCtx} dCpuMs={a.dCpu:F1} mod={a.mod} desc={a.desc}");
             return 0;
         }
         finally { Native.CloseHandle(h); }

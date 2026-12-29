@@ -1,5 +1,6 @@
 ﻿param([Parameter(Mandatory)][string]$Exe,[string]$SecondExe,[string]$Edition='Main',[string]$Scene,[string]$Theme='light',[string]$Language='zh-CN',[switch]$Inspect,[switch]$SwitchLanguages,[switch]$Interact,[switch]$Small,[switch]$Duplicate,[switch]$CheckLogsLocale)
 $ErrorActionPreference='Stop'
+. (Join-Path (Split-Path $PSScriptRoot -Parent) 'scripts/version.ps1')
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 $oldTemp,$oldTmp=$env:TEMP,$env:TMP
 $oldScene,$oldTheme=$env:PP_UI_SCENE,$env:PP_UI_THEME
@@ -12,7 +13,7 @@ if($Small){"1,50,50,650,450" | Set-Content "$dir/winui.bounds"}
 $cfg="$dir/config.ini"
 "TargetFps=165`nAutoAttach=False`nMinimizeToTrayOnClose=False`nMainLanguage=$Language`nLiteLanguage=$(if($Language -eq "zh-CN"){"zh-CN"}else{"en"})" | Set-Content $cfg
 if($CheckLogsLocale){
-    $logSeed="[2026-12-21T01:02:03.000Z] [v1.0.4 v3] [WARN] [Test] stage=Runtime note=PRIVATE123`n[2026-12-21T01:02:03.000Z] [v1.0.4 v3] [WARN] [Test] stage=Runtime note=PRIVATE456`n[2026-12-21T01:02:04.000Z] [v1.0.4 v3] [INFO] [Test] Event=Exited; PID=1234; Confirmed process exit`n"
+    $logSeed="[2026-12-21T01:02:03.000Z] [v$displayVersion] [WARN] [Test] stage=Runtime note=PRIVATE123`n[2026-12-21T01:02:03.000Z] [v$displayVersion] [WARN] [Test] stage=Runtime note=PRIVATE456`n[2026-12-21T01:02:04.000Z] [v$displayVersion] [INFO] [Test] Event=Exited; PID=1234; Confirmed process exit`n"
     [IO.File]::WriteAllText((Join-Path (Split-Path $dir -Parent) 'diagnostics.log'),$logSeed,[Text.UTF8Encoding]::new($false))
 }
 Add-Type -AssemblyName System.Windows.Forms
@@ -67,8 +68,8 @@ try {
     if($p.MainWindowHandle -eq [IntPtr]::Zero){throw "startup failed $($p.ExitCode)"}
     Start-Sleep -Milliseconds 900
     $window=[Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
-    if($p.MainWindowTitle -notlike '*1.0.4*' -or $p.MainWindowTitle -match '\bv[12]\b'){
-        throw "formal product UI title mismatch: '$($p.MainWindowTitle)' (expected 1.0.4 without v1/v2)"
+    if($p.MainWindowTitle -notlike "*$displayVersion*" -or $p.MainWindowTitle -match '\bv[12]\b'){
+        throw "formal product UI title mismatch: '$($p.MainWindowTitle)' (expected $displayVersion without v1/v2)"
     }
     "$($p.MainWindowTitle) $Theme $Language $Scene"
     $second=$null
@@ -76,7 +77,7 @@ try {
         if(!$SecondExe){$SecondExe=$Exe}
         $second=Start-Process $SecondExe -ArgumentList '--offline-ui-test' -WindowStyle Normal -PassThru
         for($i=0;$i -lt 80;$i++){Start-Sleep -Milliseconds 80;$second.Refresh();if($second.MainWindowHandle -ne [IntPtr]::Zero -or $second.HasExited){break}}
-        if($second.MainWindowHandle -eq [IntPtr]::Zero -or $second.MainWindowTitle -like '*1.0.4*'){throw 'expected duplicate prompt'}
+        if($second.MainWindowHandle -eq [IntPtr]::Zero -or $second.MainWindowTitle -like "*$displayVersion*"){throw 'expected duplicate prompt'}
         Start-Sleep -Milliseconds 300
         $traceFile="$env:TEMP/PP-UI-103/ui.trace"
         if(!(Test-Path -LiteralPath $traceFile)){throw "missing ui.trace after duplicate launch ($Edition)"}
@@ -382,7 +383,7 @@ try {
         $third=Start-Process $Exe -ArgumentList '--offline-ui-test' -WindowStyle Normal -PassThru
         try{
             for($i=0;$i -lt 100;$i++){Start-Sleep -Milliseconds 100;$third.Refresh();if($third.MainWindowHandle -ne [IntPtr]::Zero -or $third.HasExited){break}}
-            if($third.MainWindowHandle -eq [IntPtr]::Zero -or $third.MainWindowTitle -notlike '*1.0.4*'){
+            if($third.MainWindowHandle -eq [IntPtr]::Zero -or $third.MainWindowTitle -notlike "*$displayVersion*"){
                 throw "P2-07 FAILED: third instance could not start while second popup remained open (title='$($third.MainWindowTitle)')"
             }
             "P2-07 verified: third instance started cleanly while second popup stayed open"

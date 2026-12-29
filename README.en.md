@@ -4,34 +4,36 @@
 
 <h1 align="center">PetitPlanet FPS Unlocker</h1>
 
-![Release](https://img.shields.io/github/v/release/Sakuralwq/petit-planet-fps-unlocker) ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-brightgreen) ![Language](https://img.shields.io/badge/Language-C%23-68217A) ![License](https://img.shields.io/badge/License-MIT-orange)
+[简体中文](README.md) · English · [v1.1.0 release notes and checksums](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/tag/v1.1.0)
 
-[简体中文](README.md) · English · [v1.0.4](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/tag/v1.0.4)
+Set a **1–1000 FPS** cap for Petit Planet on Windows. You can change it while playing.
 
-[Standard x64 Setup](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.4/PetitPlanetFpsUnlocker-v1.0.4-Setup-x64.exe) · [Lite x64 EXE](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.4/PetitPlanetFpsUnlocker-v1.0.4-Lite-x64.exe) · [Standard x64 ZIP](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.0.4/PetitPlanetFpsUnlocker-v1.0.4-x64.zip)
+**v1.1.0 · 2026-12-30** · Both editions use a Rust core. Standard adds support for multiple accounts with separate FPS caps and controls to close individual clients. Enabling multi-account launching or HUD controls loads a DLL into the game process. Lite omits both features.
 
-- **FPS control** · Set a 1–1000 FPS cap, adjust it live and attach to a running game manually or automatically.
-- **Background FPS** · Lower the cap when the game is minimized, hidden or fully covered. Restore it when the game becomes visible again.
-- **Display and window** · Choose windowed or borderless mode, request exclusive fullscreen at launch, select a monitor, position and resize the window, and set a custom resolution.
-- **Experimental HUD visibility** · Standard only. Use a hotkey to hide or restore the main game UI. Manually enabling this feature loads an experimental DLL into the game process.
+## Choose a download
 
-## How to use
+Choose the ZIP to use Standard without installing it.
 
-1. Open the tool, click **Browse** and select `PetitPlanet.exe` in your game folder.
-2. Choose a preset such as **120 FPS**, or enter a value directly.
-3. Click **Launch & unlock**. If the game is already running, click **Attach**.
+- **[Setup · x64](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.1.0/PetitPlanetFpsUnlocker-v1.1.0-Setup-x64.exe)** Install Standard for the current user.
+- **[Lite · single EXE](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.1.0/PetitPlanetFpsUnlocker-v1.1.0-Lite-x64.exe)** — For quick FPS changes. Open the downloaded file directly.
+- **[Standard · ZIP](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.1.0/PetitPlanetFpsUnlocker-v1.1.0-x64.zip)** — For grouped settings and a built-in log viewer. Extract the entire archive and run `PetitPlanetFpsUnlocker.exe`.
 
-**Still at 60 FPS?** Check VSync under **Settings → Graphics** in the game. The tool sets an upper limit. Actual FPS also depends on your hardware and graphics settings. [More troubleshooting](docs/faq.en.md)
+All packages share settings and require Windows x64. Lite is now a native Win32 executable and no longer requires .NET. Standard requires Windows 10 build 19041+, .NET 10 Runtime x64 and Windows App Runtime. [Runtime downloads and setup](docs/setup.en.md)
 
-### Compatibility & Requirements
+[SHA256SUMS.txt](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.1.0/SHA256SUMS.txt) · [Verify your download](docs/setup.en.md)
 
-| Edition | Requirements |
-|---|---|
-| Lite | Windows x64 · [.NET Framework 4.8](https://dotnet.microsoft.com/en-us/download/dotnet-framework/net48) |
-| Standard (WinUI 3) | Windows 10 build 19041+ x64 · [.NET 10 Runtime x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) · [Windows App Runtime x64](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/downloads) (2.7.2 tested) |
+## Get started
+
+1. Browse to `PetitPlanet.exe` in your game folder.
+2. Pick a preset such as **120 FPS**, or enter your own value.
+3. Select **Launch & unlock** to launch, or **Attach** if the game is already running with both multi-account launching and exclusive fullscreen off.
+
+**Still at 60 FPS?** Check VSync under the game's graphics settings. The cap is an upper limit. Actual FPS depends on hardware and graphics settings. [More troubleshooting](docs/faq.en.md)
+
+Closing the window hides it in the system tray by default. Exit via the tray before switching editions.
 
 ## Learn more
 
-[All guides](docs/README.en.md) · [Migration, settings and logs](docs/settings.en.md) · [How it works and file checks](docs/technical.en.md) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/Sakuralwq/petit-planet-fps-unlocker/issues) · [MIT license](LICENSE)
+[All guides](docs/README.en.md) · [Migration, settings and logs](docs/settings.en.md) · [How it works and file checks](docs/technical.en.md) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/Sakuralwq/petit-planet-fps-unlocker/issues)
 
-> This project is for learning and technical discussion only. Use it at your own risk.
+This tool changes a frame rate parameter in the running game without editing game files. Third-party tools may trigger enforcement in online games. Use at your own risk. [MIT license](LICENSE)

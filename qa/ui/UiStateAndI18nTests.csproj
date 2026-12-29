@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <RustTargetDir Condition="'$(RustTargetDir)' == ''">..\..\target\release</RustTargetDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\src\AssemblyInfo.cs" />
+    <Compile Include="..\..\src\Localization.cs" />
+    <Compile Include="..\..\src\SessionCommands.cs" />
+    <Compile Include="..\..\src\UiContract.cs" />
+    <Compile Include="..\..\src\WinUI\NativeCore.cs" />
+    <Compile Include="..\..\src\WinUI\HudClient.cs" />
+    <Compile Include="..\..\src\WinUI\HudSettings.cs" />
+    <Compile Include="UiStateAndI18nTests.cs" />
+    <None Include="$(RustTargetDir)\petit_planet_core.dll" Link="petit_planet_core.dll" CopyToOutputDirectory="Always" />
+  </ItemGroup>
+</Project>

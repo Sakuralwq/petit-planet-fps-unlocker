@@ -20,13 +20,27 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Verify Rust stable MSVC toolchain
+        shell: pwsh
+        run: |
+          dotnet --version
+          rustup default stable-x86_64-pc-windows-msvc
+          rustup component add rustfmt clippy
+          rustc --version
+          cargo --version
+
+      - name: Run Rust and C# ABI automated tests
+        shell: pwsh
+        run: ./scripts/test-all.ps1
+
       - name: Build and package both editions
         shell: pwsh
         run: ./scripts/package.ps1 -Product ./dist/release -PortableOnly
-
-      - name: Run automated tests
-        shell: pwsh
-        run: ./scripts/test.ps1
 
       - name: Verify release contents
         shell: pwsh

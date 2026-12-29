@@ -10,20 +10,31 @@ param(
     [string]$V2CandDir,
     [string]$C01CandDir,
     [string]$AltDrive = 'D:\',
+    [switch]$Strict,
     [string]$LogOut
 )
 if (!$DisposableVm) { throw 'Run only inside a disposable VM snapshot with -DisposableVm.' }
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 . "$PSScriptRoot/ExportInstaller.ps1"
+. (Join-Path $RepoRoot 'scripts/version.ps1')
 Add-Type -AssemblyName System.IO.Compression.FileSystem, UIAutomationClient, UIAutomationTypes
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
 public static class InstUi {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr wp, IntPtr lp);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageW(IntPtr h, uint m, IntPtr wp, string lp);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SetWindowTextW(IntPtr h, string lp);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool GetVolumeNameForVolumeMountPointW(string lpszVolumeMountPoint, StringBuilder lpszVolumeName, uint cchBufferLength);
+    public static string GetVolumeId(string root) {
+        if (string.IsNullOrWhiteSpace(root)) return string.Empty;
+        if (!root.EndsWith("\\")) root += "\\";
+        var sb = new StringBuilder(64);
+        return GetVolumeNameForVolumeMountPointW(root, sb, (uint)sb.Capacity) ? sb.ToString() : string.Empty;
+    }
 }
 '@
 
@@ -38,14 +49,29 @@ function Info([string]$msg) {
     Write-Host $msg
     [void]$script:logLines.Add($msg)
 }
+function Record-Blocked([string]$caseName, [string]$reason) {
+    $msg = "BLOCKED $caseName :: $reason"
+    Write-Warning $msg
+    [void]$script:logLines.Add($msg)
+    [void]$script:blockedCases.Add($msg)
+}
 
 $script:logLines = New-Object 'System.Collections.Generic.List[string]'
+$script:blockedCases = New-Object 'System.Collections.Generic.List[string]'
 $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $tempId = [Guid]::NewGuid().ToString('D').ToUpperInvariant()
 $regPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{$tempId}_is1"
 $uninstParent = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
 $work = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ('pp-instmat-' + [Guid]::NewGuid().ToString('N'))) -Force
-$altReady = ($AltDrive -and (Test-Path -LiteralPath $AltDrive) -and ((New-Object IO.DriveInfo($AltDrive)).DriveType -eq [IO.DriveType]::Fixed))
+$workVolId = [InstUi]::GetVolumeId([IO.Path]::GetPathRoot($work.FullName))
+$altVolId = if ($AltDrive -and (Test-Path -LiteralPath $AltDrive)) { [InstUi]::GetVolumeId($AltDrive) } else { '' }
+$altReady = ($AltDrive -and (Test-Path -LiteralPath $AltDrive) -and
+    ((New-Object IO.DriveInfo($AltDrive)).DriveType -eq [IO.DriveType]::Fixed) -and
+    -not [string]::IsNullOrEmpty($workVolId) -and -not [string]::IsNullOrEmpty($altVolId) -and
+    ($workVolId -ine $altVolId))
+if (-not $altReady) {
+    Record-Blocked 'CrossVolumeSetup' "AltDrive '$AltDrive' is not a distinct fixed NTFS volume (workVol='$workVolId', altVol='$altVolId')"
+}
 $altRoot = if ($altReady) { Join-Path $AltDrive ('pp-instmat-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)) } else { $null }
 if ($altRoot) { New-Item -ItemType Directory -Path $altRoot -Force | Out-Null }
 $lockedDirs = New-Object 'System.Collections.Generic.List[string]'
@@ -84,15 +110,27 @@ function Clean-Iso {
     }
 }
 
-function New-IsoSetup([string]$label, [string]$candDir, [string]$issPath, [string]$rtPath, [string]$round) {
+function New-IsoSetup([string]$label, [string]$candDir, [string]$issPath, [string]$rtPath, [string]$setupVer, [string]$round = '') {
     $stage = Join-Path $work "stage-$label"
-    $zipName = (Get-ChildItem -LiteralPath $candDir -Filter "*-v$round-x64.zip" | Select-Object -First 1).FullName
-    if (-not $zipName) { throw "Missing v$round ZIP in $candDir" }
+    $zipFilter = if ($round) { "*-v$round-x64.zip" } else { "*-x64.zip" }
+    $zipName = (Get-ChildItem -LiteralPath $candDir -Filter $zipFilter | Select-Object -First 1).FullName
+    if (-not $zipName) { throw "Missing $zipFilter ZIP in $candDir" }
     [IO.Compression.ZipFile]::ExtractToDirectory($zipName, $stage)
     $helper = Join-Path $work "RuntimeCheck-$label.exe"
     & $csc /nologo /platform:x64 /target:winexe /optimize+ "/out:$helper" $rtPath
     if ($LASTEXITCODE -ne 0) { throw "csc failed for $label" }
-    $rows = Import-Csv (Join-Path $candDir 'Payload.csv') -Encoding UTF8
+    $payloadCsv = Join-Path $candDir 'Payload.csv'
+    $rows = if (Test-Path -LiteralPath $payloadCsv) {
+        Import-Csv $payloadCsv -Encoding UTF8
+    } else {
+        Get-ChildItem -LiteralPath $stage -Recurse -File | ForEach-Object {
+            [pscustomobject]@{
+                Path = $_.FullName.Substring($stage.Length + 1).Replace('\', '/')
+                Bytes = $_.Length
+                SHA256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+            }
+        } | Sort-Object Path
+    }
     $man = Join-Path $work "man-$label.txt"
     [IO.File]::WriteAllText($man, (($rows | ForEach-Object { "$($_.SHA256.ToLowerInvariant())  $($_.Path.Replace('/','\'))" }) -join "`r`n") + "`r`n", [Text.UTF8Encoding]::new($true))
     $iss = [IO.File]::ReadAllText($issPath, [Text.Encoding]::UTF8)
@@ -109,7 +147,10 @@ function New-IsoSetup([string]$label, [string]$candDir, [string]$issPath, [strin
     $isoIss = Join-Path $work "iso-$label.iss"
     [IO.File]::WriteAllText($isoIss, $iss, [Text.UTF8Encoding]::new($true))
     $out = New-Item -ItemType Directory -Path (Join-Path $work "out-$label") -Force
-    & $iscc /Q "/DHelper=$helper" "/DManifest=$man" "/DStage=$stage" "/DVersion=1.0.4" "/DRound=$round" "/O$($out.FullName)" $isoIss
+    $isccArgs = @('/Q', "/DHelper=$helper", "/DManifest=$man", "/DStage=$stage", "/DVersion=$setupVer")
+    if ($round) { $isccArgs += "/DRound=$round" }
+    $isccArgs += @("/O$($out.FullName)", $isoIss)
+    & $iscc @isccArgs
     if ($LASTEXITCODE -ne 0) { throw "ISCC failed for $label" }
     return @{
         Exe = (Get-ChildItem -LiteralPath $out.FullName -Filter '*.exe' | Select-Object -First 1).FullName
@@ -342,21 +383,21 @@ try {
     $isoStartLnk = Join-Path ([Environment]::GetFolderPath('Programs')) "PP-IsoTest-$tempId.lnk"
     $r2Iss = Join-Path $RepoRoot 'installer\PetitPlanetFpsUnlocker.iss'
     $r2Rt  = Join-Path $RepoRoot 'installer\RuntimeCheck.cs'
-    $r2 = New-IsoSetup 'r2' $CandidateDir $r2Iss $r2Rt '3'
-    Info "Built isolated R2 setup: $($r2.Exe)"
+    $r2 = New-IsoSetup 'current' $CandidateDir $r2Iss $r2Rt $version ''
+    Info "Built isolated current setup ($displayVersion): $($r2.Exe)"
 
     $v1 = $null; $v2 = $null; $c01 = $null
     if ($V1CandDir -and (Test-Path -LiteralPath $V1CandDir)) {
         $v1Iss, $v1Rt = Export-InstallerInput $RepoRoot $work 'c0448b3'
-        $v1 = New-IsoSetup 'v1' $V1CandDir $v1Iss $v1Rt '1'
+        $v1 = New-IsoSetup 'v1' $V1CandDir $v1Iss $v1Rt '1.0.4' '1'
     }
     if ($V2CandDir -and (Test-Path -LiteralPath $V2CandDir)) {
         $v2Iss, $v2Rt = Export-InstallerInput $RepoRoot $work 'ba07761'
-        $v2 = New-IsoSetup 'v2' $V2CandDir $v2Iss $v2Rt '2'
+        $v2 = New-IsoSetup 'v2' $V2CandDir $v2Iss $v2Rt '1.0.4' '2'
     }
     if ($C01CandDir -and (Test-Path -LiteralPath $C01CandDir)) {
         $c01Iss, $c01Rt = Export-InstallerInput $RepoRoot $work 'c01aa5f'
-        $c01 = New-IsoSetup 'c01' $C01CandDir $c01Iss $c01Rt '3'
+        $c01 = New-IsoSetup 'c01' $C01CandDir $c01Iss $c01Rt '1.0.4' '3'
     }
 
     # --- Direct RuntimeCheck.exe classification matrix (supports I04, I05) ---
@@ -392,6 +433,10 @@ try {
     New-Item -ItemType Directory (Join-Path $dDatIsDir.FullName 'unins000.dat') -Force | Out-Null
 
     Assert-Case ((Invoke-Rt $rtExe @('inspect-prev', $dValid.FullName)) -eq 30) 'I04 inspect-prev valid -> 30'
+    Assert-Case ((Invoke-Rt $rtExe @('inspect-prev', $dValid.FullName, 'unins000')) -eq 30) 'I04 M02 inspect-prev matching unins000 stem -> 30'
+    Assert-Case ((Invoke-Rt $rtExe @('inspect-prev', $dValid.FullName, 'unins001')) -eq 33) 'I04 M02 inspect-prev mismatched unins001 stem -> 33'
+    Assert-Case ((Invoke-Rt $rtExe @('upgrade', $dValid.FullName, 'unins001')) -eq 47) 'I04 M02 upgrade mismatched unins001 stem -> 47'
+    Assert-Case ((Invoke-Rt $rtExe @('inspect-prev', $dValid.FullName, 'uninsABC')) -eq 38) 'I04 M02 inspect-prev malformed stem -> 38'
     Assert-Case ((Invoke-Rt $rtExe @('inspect-prev', $dMissing)) -eq 31) 'I04 inspect-prev missing -> 31'
     Assert-Case ((Invoke-Rt $rtExe @('inspect-prev', $dEmpty.FullName)) -eq 32) 'I04 inspect-prev empty -> 32'
     Assert-Case ((Invoke-Rt $rtExe @('inspect-prev', $dNoExe.FullName)) -eq 33) 'I04 inspect-prev missing EXE -> 33'
@@ -452,7 +497,7 @@ try {
     $p = Start-Process $r2.Exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=`"$dirI01`"" -Wait -PassThru
     Assert-Case ($p.ExitCode -eq 0 -and (Get-IsoUninstallCount) -eq 1) "I01 fresh install exit=$($p.ExitCode) regCount=$(Get-IsoUninstallCount)"
     $reg01 = Get-ItemProperty $regPath
-    Assert-Case ($reg01.DisplayName -ceq 'PetitPlanetFpsUnlocker · 1.0.4' -and $reg01.DisplayVersion -ceq '1.0.4 v3') "I01 reg DisplayName='$($reg01.DisplayName)' DisplayVersion='$($reg01.DisplayVersion)'"
+    Assert-Case ($reg01.DisplayName -ceq "PetitPlanetFpsUnlocker · $displayVersion" -and $reg01.DisplayVersion -ceq $displayVersion) "I01 reg DisplayName='$($reg01.DisplayName)' DisplayVersion='$($reg01.DisplayVersion)'"
     $u = Start-Process (Join-Path $dirI01 'unins000.exe') -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
     Start-Sleep -Milliseconds 800
     Assert-Case ($u.ExitCode -eq 0 -and -not (Test-Path $regPath)) "I01 normal uninstall removes registration (exit=$($u.ExitCode))"
@@ -470,7 +515,7 @@ try {
         @{ Name='v2'; Obj=$v2; Ver='1.0.4 v2'; DowngradeCheck=$true },
         @{ Name='c01'; Obj=$c01; Ver='1.0.4 v3'; DowngradeCheck=$false }
     )) {
-        if (-not $prev.Obj) { Info "SKIP I02 $($prev.Name) (candidate dir not provided)"; continue }
+        if (-not $prev.Obj) { Record-Blocked "I02-$($prev.Name)" 'Historical candidate dir not provided'; continue }
         $dUp = Join-Path $work "I02-$($prev.Name)"
         $p = Start-Process $prev.Obj.Exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=`"$dUp`"" -Wait -PassThru
         Assert-Case ($p.ExitCode -eq 0) "I02 $($prev.Name) base install exit=$($p.ExitCode)"
@@ -495,7 +540,7 @@ try {
         }
         $logUp = Join-Path $work "i02-up-$($prev.Name).log"
         $pUp = Start-Process $r2.Exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=`"$logUp`"" -Wait -PassThru
-        Assert-Case ($pUp.ExitCode -eq 0 -and (Get-ItemProperty $regPath).DisplayVersion -ceq '1.0.4 v3') "I02 $($prev.Name)->R2 upgrade exit=$($pUp.ExitCode)"
+        Assert-Case ($pUp.ExitCode -eq 0 -and (Get-ItemProperty $regPath).DisplayVersion -ceq $displayVersion) "I02 $($prev.Name)->$displayVersion upgrade exit=$($pUp.ExitCode)"
         Assert-PayloadExact $dUp $r2.Rows "I02-$($prev.Name)-to-R2"
         $gotSent = [IO.File]::ReadAllBytes($sentinelPath)
         Assert-Case ([Convert]::ToBase64String($gotSent) -ceq [Convert]::ToBase64String($sentinelBytes)) "I02 $($prev.Name)->R2 sentinel preserved byte-exact"
@@ -509,12 +554,13 @@ try {
         if ($prev.DowngradeCheck) {
             $logDn = Join-Path $work "i02-dn-$($prev.Name).log"
             $pDn = Start-Process $prev.Obj.Exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=`"$logDn`"" -Wait -PassThru
-            Assert-Case ($pDn.ExitCode -ne 0 -and (Get-ItemProperty $regPath).DisplayVersion -ceq '1.0.4 v3') "I02 R2->$($prev.Name) downgrade rejected (exit=$($pDn.ExitCode))"
+            Assert-Case ($pDn.ExitCode -ne 0 -and (Get-ItemProperty $regPath).DisplayVersion -ceq $displayVersion) "I02 $displayVersion->$($prev.Name) downgrade rejected (exit=$($pDn.ExitCode))"
         }
         Clean-Iso
     }
 
     # --- I03: Orphan v1 -> original path, same-drive new path, cross-drive Chinese+spaces (with interactive confirm!) ---
+    if (-not $v1) { Record-Blocked 'I03-I07' 'Historical v1 candidate dir not provided' }
     if ($v1) {
         Info '=== I03: Orphan v1 -> interactive safe reinstall (orig / same-drive / cross-drive) ==='
         $targets = @(
@@ -543,7 +589,7 @@ try {
             $rp = Get-ItemProperty $regPath
             $normLoc = $rp.InstallLocation.TrimEnd('\')
             $normDest = $dest.TrimEnd('\')
-            Assert-Case ($normLoc -eq $normDest -and $rp.DisplayVersion -ceq '1.0.4 v3' -and $rp.UninstallString -like "*$normDest*unins000.exe*" -and $rp.DisplayIcon -like "*$normDest*PetitPlanetFpsUnlocker.exe*") "I03-$($t.Name) reg points to new target ($normLoc)"
+            Assert-Case ($normLoc -eq $normDest -and $rp.DisplayVersion -ceq $displayVersion -and $rp.UninstallString -like "*$normDest*unins000.exe*" -and $rp.DisplayIcon -like "*$normDest*PetitPlanetFpsUnlocker.exe*") "I03-$($t.Name) reg points to new target ($normLoc)"
             Assert-PayloadExact $dest $r2.Rows "I03-$($t.Name)"
             # Verify Start Menu shortcut target points to new location!
             $sh = New-Object -ComObject WScript.Shell
@@ -612,9 +658,9 @@ try {
         $rowsStub = $r2.Rows
         $manStub = Join-Path $work 'man-stub.txt'
         [IO.File]::WriteAllText($manStub, (($rowsStub | ForEach-Object { "$($_.SHA256.ToLowerInvariant())  $($_.Path.Replace('/','\'))" }) -join "`r`n") + "`r`n", [Text.UTF8Encoding]::new($true))
-        $isoStubIss = Join-Path $work 'iso-r2.iss'
+        $isoStubIss = Join-Path $work 'iso-current.iss'
         $outStub = New-Item -ItemType Directory -Path (Join-Path $work 'out-stub') -Force
-        & $iscc /Q "/DHelper=$stubExe" "/DManifest=$manStub" "/DStage=$($r2.Stage)" "/DVersion=1.0.4" "/DRound=3" "/O$($outStub.FullName)" $isoStubIss
+        & $iscc /Q "/DHelper=$stubExe" "/DManifest=$manStub" "/DStage=$($r2.Stage)" "/DVersion=$version" "/O$($outStub.FullName)" $isoStubIss
         $stubSetup = (Get-ChildItem -LiteralPath $outStub.FullName -Filter '*.exe' | Select-Object -First 1).FullName
         $logStub = Join-Path $work 'i05-stub.log'
         $pStub = Start-Process $stubSetup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=`"$logStub`"" -Wait -PassThru
@@ -646,22 +692,46 @@ try {
         Remove-Item -LiteralPath $dCanMoved -Recurse -Force -ErrorAction SilentlyContinue
         Clean-Iso
 
-        # Copy-failure rollback on upgrade (hold exclusive lock on managed DLL while upgrading v1->R2)
+        # Copy-failure rollback on upgrade (hold exclusive lock on managed DLL while upgrading v1->current)
+        # M03: Snapshot ALL managed files + unins pair + registry + shortcut target before upgrade and verify full rollback.
         $dRb = Join-Path $work 'I06-Rollback'
         $p = Start-Process $v1.Exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=`"$dRb`"" -Wait -PassThru
         $rbSent = Join-Path $dRb 'config.ini'
         $rbSentB = [Text.UTF8Encoding]::new($false).GetBytes("TargetFps=90`r`nRollbackSentinel=1`r`n")
         [IO.File]::WriteAllBytes($rbSent, $rbSentB)
+        $rbBeforeReg = Get-ItemProperty $regPath
+        $rbBeforeFiles = @{}
+        Get-ChildItem -LiteralPath $dRb -Recurse -File | ForEach-Object {
+            $rel = $_.FullName.Substring($dRb.Length + 1).Replace('\', '/')
+            $rbBeforeFiles[$rel] = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+        }
+        $rbBeforeLnk = if (Test-Path -LiteralPath $isoStartLnk) { (New-Object -ComObject WScript.Shell).CreateShortcut($isoStartLnk).TargetPath } else { '' }
         $dllLockPath = Join-Path $dRb 'PetitPlanetFpsUnlocker.dll'
         $dllStream = [IO.File]::Open($dllLockPath, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
         try {
             $logRb = Join-Path $work 'i06-rb.log'
             $pRb = Start-Process $r2.Exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=`"$logRb`"" -Wait -PassThru
-            Assert-Case ($pRb.ExitCode -ne 0 -and (Get-ItemProperty $regPath).DisplayVersion -ceq '1.0.4 v1') "I06 locked-file upgrade aborted cleanly, v1 reg preserved (exit=$($pRb.ExitCode))"
+            $rbAfterReg = Get-ItemProperty $regPath
+            Assert-Case ($pRb.ExitCode -ne 0 -and $rbAfterReg.DisplayVersion -ceq $rbBeforeReg.DisplayVersion -and $rbAfterReg.DisplayName -ceq $rbBeforeReg.DisplayName -and $rbAfterReg.InstallLocation -ceq $rbBeforeReg.InstallLocation -and $rbAfterReg.UninstallString -ceq $rbBeforeReg.UninstallString -and $rbAfterReg.DisplayIcon -ceq $rbBeforeReg.DisplayIcon) "I06 locked-file upgrade aborted cleanly, full v1 reg preserved (exit=$($pRb.ExitCode))"
         } finally {
             $dllStream.Dispose()
         }
         Assert-Case ([Convert]::ToBase64String([IO.File]::ReadAllBytes($rbSent)) -ceq [Convert]::ToBase64String($rbSentB)) 'I06 rollback kept user sentinel byte-exact'
+        $rbAfterFiles = @{}
+        Get-ChildItem -LiteralPath $dRb -Recurse -File | ForEach-Object {
+            $rel = $_.FullName.Substring($dRb.Length + 1).Replace('\', '/')
+            $rbAfterFiles[$rel] = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+        }
+        $rbDiffs = @()
+        foreach ($k in $rbBeforeFiles.Keys) {
+            if (-not $rbAfterFiles.ContainsKey($k) -or $rbAfterFiles[$k] -cne $rbBeforeFiles[$k]) { $rbDiffs += "changed-or-missing:$k" }
+        }
+        foreach ($k in $rbAfterFiles.Keys) {
+            if (-not $rbBeforeFiles.ContainsKey($k)) { $rbDiffs += "unexpected-leftover:$k" }
+        }
+        Assert-Case ($rbDiffs.Count -eq 0) "I06 rollback restored all $($rbBeforeFiles.Count) managed+unins files byte-identically" ($rbDiffs -join ', ')
+        $rbAfterLnk = if (Test-Path -LiteralPath $isoStartLnk) { (New-Object -ComObject WScript.Shell).CreateShortcut($isoStartLnk).TargetPath } else { '' }
+        Assert-Case ($rbAfterLnk -ceq $rbBeforeLnk) "I06 rollback preserved Start Menu shortcut target ('$rbAfterLnk')"
         Clean-Iso
     }
 
@@ -716,7 +786,14 @@ try {
     }
 
     Assert-Case ((Get-IsoUninstallCount) -eq 0) 'Cleanup verified: 0 disposable uninstall keys remain'
-    Info 'ALL EXECUTED INSTALLER MATRIX CASES PASSED.'
+    if ($script:blockedCases.Count -gt 0) {
+        Info "INSTALLER MATRIX COMPLETED WITH $($script:blockedCases.Count) BLOCKED CASE(S)."
+        if ($Strict) {
+            throw "Strict mode failed due to $($script:blockedCases.Count) BLOCKED case(s): $($script:blockedCases -join '; ')"
+        }
+    } else {
+        Info 'ALL EXECUTED INSTALLER MATRIX CASES PASSED.'
+    }
 } finally {
     Clean-Iso
     if ($isoStartLnk -and (Test-Path -LiteralPath $isoStartLnk)) { Remove-Item -LiteralPath $isoStartLnk -Force -ErrorAction SilentlyContinue }

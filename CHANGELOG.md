@@ -2,6 +2,18 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范，版本号遵循 [语义化版本 (Semantic Versioning)](https://semver.org/lang/zh-CN/)。
 
+## [1.1.0](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/tag/v1.1.0) - 2026-12-30
+
+- 两版改用 Rust 核心。Lite 改为原生 Win32 单文件，无需安装 .NET。
+- 标准版新增多账号多开，可分别调整帧率或关闭客户端。调整页面布局，游戏界面选项直接显示。Lite 不包含多开和游戏界面隐藏功能。
+- 减少日志内容未变时的重复刷新。修复读取会话状态失败时自动退出判断异常的问题。
+
+**English**
+
+- Both editions use a Rust core. Lite is now a native Win32 executable and no longer requires .NET.
+- Standard adds support for multiple accounts with separate FPS caps and controls to close individual clients. The updated layout keeps HUD controls visible. Lite omits both features.
+- Reduced unnecessary log refreshes when entries have not changed. Fixed an error when checking whether to exit automatically if session status could not be read.
+
 ## [1.0.4](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/tag/v1.0.4) - 2026-12-22
 
 - 新增主版安装包，保留便携 ZIP 和 Lite 单文件。

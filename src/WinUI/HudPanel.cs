@@ -15,6 +15,8 @@ namespace PetitPlanetFpsUnlocker
         private CancellationTokenSource hudCts;
         private bool hudBusy;
         private bool hudPolling;
+        private bool hudPollPausedForVisibility;
+        private bool hudKnownIdleDisconnected;
         private string hudHotkeyWarningKey;
         private string hudHotkeyWarningDetail = string.Empty;
         private string hudHotkeySecondaryWarningKey;
@@ -32,28 +34,25 @@ namespace PetitPlanetFpsUnlocker
             hudPoll.Tick += async (_, _) =>
             {
                 if (closed || closing || Demo || hudBusy || hudPolling) return;
-                if (hudManager.ConnectionState != HudConnectionState.Connected &&
-                    hudManager.ConnectionState != HudConnectionState.Initializing)
-                {
-                    hudPoll.Stop();
-                    return;
-                }
-                string key = engine.IsRunning ? engine.ActiveGameKey : null;
-                if (key == null)
-                {
-                    hudManager.DetachLocal();
-                    hudPoll.Stop();
-                    RenderHud();
-                    return;
-                }
-                hudPolling = true;
                 try
                 {
-                    hudManager.SyncSessionIdentity(key);
-                    await hudManager.RefreshStatusAsync(CancellationToken.None);
-                    RenderHud();
+                    var conn = hudManager.ConnectionState;
+                    var action = UiContract.ComputeHudPollAction(
+                        conn == HudConnectionState.Connected,
+                        conn == HudConnectionState.Initializing,
+                        windowHidden, currentPageKey);
+                    if (action != UiContract.HudPollAction.Poll)
+                    {
+                        hudPollPausedForVisibility = action == UiContract.HudPollAction.PauseForVisibility;
+                        hudPoll.Stop();
+                        return;
+                    }
+                    await RefreshHudTickAsync();
                 }
-                finally { hudPolling = false; }
+                catch (Exception ex)
+                {
+                    if (!closed && !closing) DiagLogger.LogException("HUD", "PollTick", ex);
+                }
             };
             Closed += (_, _) =>
             {
@@ -63,33 +62,149 @@ namespace PetitPlanetFpsUnlocker
                 hudCts = null;
                 // Explicitly leave the game's HUD state untouched on tool exit.
                 hudManager.Dispose();
+                hudSettings?.Dispose();
             };
-            RenderHud();
         }
 
-        private void RefreshHudSessionState()
+        private void SyncHudPollTimerState(HudConnectionState conn)
+        {
+            if (closed || closing || Demo || hudSettings == null)
+            {
+                hudPollPausedForVisibility = false;
+                if (hudPoll.IsEnabled) hudPoll.Stop();
+                return;
+            }
+            var action = UiContract.ComputeHudPollAction(
+                conn == HudConnectionState.Connected,
+                conn == HudConnectionState.Initializing,
+                windowHidden, currentPageKey);
+            if (action == UiContract.HudPollAction.Poll)
+            {
+                hudPollPausedForVisibility = false;
+                if (!hudPoll.IsEnabled) hudPoll.Start();
+            }
+            else
+            {
+                hudPollPausedForVisibility = action == UiContract.HudPollAction.PauseForVisibility;
+                if (hudPoll.IsEnabled) hudPoll.Stop();
+            }
+        }
+
+        private async System.Threading.Tasks.Task RefreshHudTickAsync()
+        {
+            if (closed || closing || Demo || hudBusy || hudPolling) return;
+            var engSnap = engine.CaptureSnapshot();
+            string key = engSnap.IsRunning ? engSnap.ActiveGameKey : null;
+            if (key == null)
+            {
+                hudManager.DetachLocal();
+                hudPollPausedForVisibility = false;
+                hudPoll.Stop();
+                hudKnownIdleDisconnected = false;
+                if (currentPageKey == "Game" && !windowHidden) RenderHud(false, hudManager.CaptureState());
+                else gamePageDirty = true;
+                return;
+            }
+            hudPolling = true;
+            try
+            {
+                hudManager.SyncSessionIdentity(key);
+                await hudManager.RefreshStatusAsync(CancellationToken.None);
+                if (closed || closing) return;
+                var state = hudManager.CaptureState();
+                SyncHudPollTimerState(state.ConnectionState);
+                if (currentPageKey == "Game" && !windowHidden) RenderHud(true, state);
+                else gamePageDirty = true;
+            }
+            finally { hudPolling = false; }
+        }
+
+        private async void SyncHudPollForVisibility()
+        {
+            if (closed || closing || Demo || hudSettings == null) return;
+            // Fast path: zero FFI work during idle page switching / hide-restore when HUD polling is inactive.
+            if (!hudPoll.IsEnabled && !hudPollPausedForVisibility) return;
+            try
+            {
+                var conn = hudManager.ConnectionState;
+                var action = UiContract.ComputeHudPollAction(
+                    conn == HudConnectionState.Connected,
+                    conn == HudConnectionState.Initializing,
+                    windowHidden, currentPageKey);
+                if (action != UiContract.HudPollAction.Poll)
+                {
+                    if (hudPoll.IsEnabled || action == UiContract.HudPollAction.Stop)
+                        hudPollPausedForVisibility = action == UiContract.HudPollAction.PauseForVisibility;
+                    hudPoll.Stop();
+                    return;
+                }
+                if (!hudPollPausedForVisibility) return;
+                hudPollPausedForVisibility = false;
+                if (!hudPoll.IsEnabled) hudPoll.Start();
+                await RefreshHudTickAsync();
+            }
+            catch (Exception ex)
+            {
+                if (!closed && !closing) DiagLogger.LogException("HUD", "VisibilitySync", ex);
+            }
+        }
+
+        private void RefreshHudSessionState(in FpsUnlockerEngine.EngineStateSnapshot eng, bool updateUi = true)
         {
             if (hudSettings == null || closed || closing) return;
             if (Demo)
             {
-                RenderHud();
+                if (updateUi) RenderHud(false);
                 return;
             }
-            string key = engine.IsRunning ? engine.ActiveGameKey : null;
-            uint prevPid = hudManager.ActivePid;
-            ulong prevCreated = hudManager.ActiveCreated;
-            hudManager.SyncSessionIdentity(key);
-            if (hudManager.ActivePid != prevPid || hudManager.ActiveCreated != prevCreated)
+            string key = eng.IsRunning ? eng.ActiveGameKey : null;
+            if (key == null && hudKnownIdleDisconnected)
             {
-                if (hudManager.ActivePid == 0) hudPoll.Stop();
+                if (updateUi) RenderHud(false, default);
+                return;
             }
-            RenderHud();
+            var before = hudManager.CaptureState();
+            hudManager.SyncSessionIdentity(key);
+            var after = key == null && before.ActivePid == 0 && before.ConnectionState == HudConnectionState.Disconnected
+                ? before
+                : hudManager.CaptureState();
+            if (after.ActivePid != before.ActivePid || after.ActiveCreated != before.ActiveCreated)
+            {
+                if (after.ActivePid == 0 ||
+                    (after.ConnectionState != HudConnectionState.Connected &&
+                     after.ConnectionState != HudConnectionState.Initializing))
+                {
+                    hudPollPausedForVisibility = false;
+                    hudPoll.Stop();
+                }
+            }
+            hudKnownIdleDisconnected = key == null &&
+                after.ActivePid == 0 &&
+                after.ConnectionState == HudConnectionState.Disconnected &&
+                after.LastStatus == null &&
+                string.IsNullOrEmpty(after.LastErrorKey);
+            if (updateUi) RenderHud(key != null, after);
         }
 
         private void RenderHud()
         {
             if (hudSettings == null || HudStatusText == null) return;
-            string connLabel = hudManager.ConnectionState switch
+            if (currentPageKey != "Game" || windowHidden) { gamePageDirty = true; return; }
+            bool hasSession = false;
+            if (!Demo)
+            {
+                var eng = engine.CaptureStatus();
+                hasSession = eng.IsRunning;
+            }
+            RenderHud(hasSession, hudManager.CaptureState());
+        }
+
+        private void RenderHud(bool hasSession) => RenderHud(hasSession, hudManager.CaptureState());
+
+        private void RenderHud(bool hasSession, in HudSessionManager.HudStateSnapshot hudState)
+        {
+            if (hudSettings == null || HudStatusText == null) return;
+            string connLabel = hudState.ConnectionState switch
             {
                 HudConnectionState.Connecting => Localization.T("正在连接…"),
                 HudConnectionState.Initializing => Localization.T("正在初始化…"),
@@ -99,7 +214,7 @@ namespace PetitPlanetFpsUnlocker
                 HudConnectionState.Error => Localization.T("连接异常"),
                 _ => Localization.T("未连接")
             };
-            var snap = hudManager.LastStatus;
+            var snap = hudState.LastStatus;
             string obsLabel = snap == null ? Localization.T("未知") : snap.Observed switch
             {
                 HudVisibility.Shown => Localization.T("显示"),
@@ -112,14 +227,13 @@ namespace PetitPlanetFpsUnlocker
             {
                 statusLine += $"  ({snap.ZeroAlpha}/{snap.ValidTargets} · {Localization.T("重写")} {snap.Rewrites})";
             }
-            if (!string.IsNullOrEmpty(hudManager.LastErrorKey))
+            if (!string.IsNullOrEmpty(hudState.LastErrorKey))
             {
-                statusLine += "\n" + Localization.T(hudManager.LastErrorKey);
+                statusLine += "\n" + Localization.T(hudState.LastErrorKey);
             }
             SetText(HudStatusText, statusLine);
 
-            bool hasSession = !Demo && engine.IsRunning && engine.ActiveGameKey != null;
-            bool connected = hudManager.ConnectionState == HudConnectionState.Connected && snap != null && snap.SelfCheckOk;
+            bool connected = hudState.ConnectionState == HudConnectionState.Connected && snap != null && snap.SelfCheckOk;
             bool canToggle = connected && !hudBusy && snap.Observed != HudVisibility.Unknown;
             bool canRestore = connected && !hudBusy && snap.HudTargets > 0;
 
@@ -147,18 +261,37 @@ namespace PetitPlanetFpsUnlocker
             }
             else
             {
-                SetText(HudHotkeyStatus, Localization.T("仅游戏前台有效。聚焦输入框后按新快捷键即可修改。"));
+                SetText(HudHotkeyStatus, Localization.T("聚焦输入框后按新快捷键即可修改。"));
                 SetForeground(HudHotkeyStatus, (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]);
             }
+        }
+
+        private void FinishHudAction(bool clearBusy, bool repaint = true)
+        {
+            if (clearBusy) hudBusy = false;
+            if (closed || closing)
+            {
+                hudPollPausedForVisibility = false;
+                if (hudPoll.IsEnabled) hudPoll.Stop();
+                return;
+            }
+            var hudState = hudManager.CaptureState();
+            SyncHudPollTimerState(hudState.ConnectionState);
+            if (!repaint) return;
+            if (currentPageKey != "Game" || windowHidden) { gamePageDirty = true; return; }
+            bool hasSession = !Demo && engine.CaptureStatus().IsRunning;
+            RenderHud(hasSession, hudState);
         }
 
         private async void HudConnectClick(object sender, RoutedEventArgs e)
         {
             if (Demo || hudBusy || closed || closing) return;
-            string key = engine.IsRunning ? engine.ActiveGameKey : null;
+            hudKnownIdleDisconnected = false;
+            var engSnap = engine.CaptureSnapshot();
+            string key = engSnap.IsRunning ? engSnap.ActiveGameKey : null;
             if (key == null)
             {
-                RenderHud();
+                RefreshHudSessionState(in engSnap);
                 return;
             }
             hudBusy = true;
@@ -168,19 +301,14 @@ namespace PetitPlanetFpsUnlocker
             RenderHud();
             try
             {
-                bool ok = await hudManager.ConnectOrSyncAsync(
+                await hudManager.ConnectOrSyncAsync(
                     key, HudAgentDllPath, hudSettings.HotkeyVk, hudSettings.HotkeyMods, true, hudCts.Token);
-                if (ok && (hudManager.ConnectionState == HudConnectionState.Connected ||
-                           hudManager.ConnectionState == HudConnectionState.Initializing))
-                {
-                    if (!hudPoll.IsEnabled) hudPoll.Start();
-                }
             }
             catch (OperationCanceledException) { }
+            catch (Exception ex) { DiagLogger.LogException("HUD", "Connect", ex); }
             finally
             {
-                hudBusy = false;
-                RenderHud();
+                FinishHudAction(clearBusy: true);
             }
         }
 
@@ -193,10 +321,11 @@ namespace PetitPlanetFpsUnlocker
             {
                 await hudManager.ToggleSafeAsync(CancellationToken.None);
             }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { DiagLogger.LogException("HUD", "Toggle", ex); }
             finally
             {
-                hudBusy = false;
-                RenderHud();
+                FinishHudAction(clearBusy: true);
             }
         }
 
@@ -209,10 +338,11 @@ namespace PetitPlanetFpsUnlocker
             {
                 await hudManager.SetHiddenAsync(false, CancellationToken.None);
             }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { DiagLogger.LogException("HUD", "Restore", ex); }
             finally
             {
-                hudBusy = false;
-                RenderHud();
+                FinishHudAction(clearBusy: true);
             }
         }
 
@@ -245,8 +375,7 @@ namespace PetitPlanetFpsUnlocker
             hudHotkeyWarningKey = null;
             hudHotkeyWarningDetail = string.Empty;
             hudHotkeySecondaryWarningKey = null;
-            string invalid = HudSettings.ValidateHotkey(vk, mods, out string warning,
-                (testVk, testMods) => HudSettings.ProbeGlobalHotkeyAvailable(windowHandle, testVk, testMods));
+            string invalid = HudSettings.ValidateHotkey(vk, mods, out string warning, windowHandle);
             if (invalid != null)
             {
                 hudHotkeyErrorKey = invalid;
@@ -274,12 +403,17 @@ namespace PetitPlanetFpsUnlocker
                 hudHotkeySecondaryWarningKey = null;
             }
             RenderHud();
-            if (!Demo && (hudManager.ConnectionState == HudConnectionState.Connected ||
-                          hudManager.ConnectionState == HudConnectionState.Initializing))
+            if (Demo || hudManager.ConnectionState is not (HudConnectionState.Connected or HudConnectionState.Initializing)
+                || seq != Volatile.Read(ref hudHotkeyPushSeq)) return;
+            try
             {
-                if (seq != Volatile.Read(ref hudHotkeyPushSeq)) return;
                 await hudManager.PushHotkeyAsync(vk, mods, CancellationToken.None);
-                if (seq == Volatile.Read(ref hudHotkeyPushSeq)) RenderHud();
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { DiagLogger.LogException("HUD", "Hotkey", ex); }
+            finally
+            {
+                FinishHudAction(clearBusy: false, repaint: seq == Volatile.Read(ref hudHotkeyPushSeq));
             }
         }
     }

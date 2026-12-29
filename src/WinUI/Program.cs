@@ -13,6 +13,22 @@ public sealed partial class StandardApp : Application
     [STAThread]
     static void Main()
     {
+        try
+        {
+            NativeCore.InitializeProcessSecurity();
+        }
+        catch (Exception ex)
+        {
+            // ABI / missing-core / bad-image mismatch: refuse before touching config or game.
+            try
+            {
+                Win32Desktop.ShowMessage(0,
+                    "核心组件 petit_planet_core.dll 与主程序版本不匹配或无法加载，已安全退出。\n请使用同一发行包内的全部文件，不要混用旧目录残留组件。\n\n" + ex.Message,
+                    ProductInfo.Name);
+            }
+            catch { }
+            return;
+        }
         AppLifetime.Initialize();
         var gate = AppLifetime.Acquire(out bool owner);
         if (!owner)
