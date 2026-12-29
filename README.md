@@ -4,36 +4,35 @@
 
 <h1 align="center">星布谷地帧率解锁工具</h1>
 
-简体中文 · [English](README.en.md) · [v1.1.0 发行说明与校验文件](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/tag/v1.1.0)
+![Release](https://img.shields.io/github/v/release/Sakuralwq/petit-planet-fps-unlocker) ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-brightgreen) ![Language](https://img.shields.io/badge/Language-C%23-68217A) ![License](https://img.shields.io/badge/License-MIT-orange)
 
-在 Windows 上为《星布谷地》设置帧率上限，支持 **1–1000 FPS**。游戏运行中也能随时调整。
+简体中文 · [English](README.en.md) · [v1.1.0](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/tag/v1.1.0)
 
-**v1.1.0 · 2026-12-30**　两版改用 Rust 核心。标准版新增多账号多开，可分别调整帧率或关闭客户端。启用多开或游戏界面隐藏后会向游戏进程加载 DLL。Lite 不包含这两项功能。
+[标准版 x64 Setup](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.1.0/PetitPlanetFpsUnlocker-v1.1.0-Setup-x64.exe) · [Lite x64 EXE](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.1.0/PetitPlanetFpsUnlocker-v1.1.0-Lite-x64.exe) · [标准版 x64 ZIP](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.1.0/PetitPlanetFpsUnlocker-v1.1.0-x64.zip)
 
-## 下载哪个版本？
+- **帧率解锁** · 支持 1–1000 FPS 实时调节，可手动或自动接管已运行的游戏。
+- **后台降帧** · 游戏最小化、隐藏或完全遮挡时自动降低帧率，重新可见时恢复。
+- **显示与窗口** · 支持窗口、无边框模式及启动时请求独占全屏，可指定显示器、窗口位置和尺寸，并自定义分辨率。
+- **游戏界面隐藏（HUD）** · 仅标准版支持，通过快捷键隐藏或恢复游戏主界面；手动启用时会向游戏进程加载 DLL。
+- **多账号多开** · 仅标准版支持，使用不同账号启动 1–10 个客户端，可分别调整帧率或关闭。启用时会向游戏进程加载 DLL，不支持接管或自动接管已运行的游戏。
 
-希望免安装使用标准版时，请选择 ZIP。
+## 怎么用
 
-- **[Setup · x64](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.1.0/PetitPlanetFpsUnlocker-v1.1.0-Setup-x64.exe)** 为当前用户安装标准版。
-- **[下载 Lite · 单文件 EXE](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.1.0/PetitPlanetFpsUnlocker-v1.1.0-Lite-x64.exe)**　只想调帧率，选这个就够了。下载后直接打开。
-- **[下载标准版 · ZIP](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.1.0/PetitPlanetFpsUnlocker-v1.1.0-x64.zip)**　想按类别调整设置、查看日志，选这个。完整解压后运行 `PetitPlanetFpsUnlocker.exe`。
+1. 打开工具，点击「浏览」，选择游戏目录里的 `PetitPlanet.exe`。
+2. 选择一个帧率预设，例如 **120 FPS**，也可以直接输入数值。
+3. 点击「启动并解锁」。如果游戏已经打开，选择「接管已运行游戏」。
 
-两版适用于 Windows x64，共用设置。Lite 改为原生 Win32 单文件，无需安装 .NET，标准版需要 Windows 10 build 19041+、.NET 10 运行时 x64 和 Windows App Runtime。[运行库下载与安装说明](docs/setup.md)
+**还是只有 60 帧？** 先在游戏的「设置 → 图像」中检查垂直同步。工具设置的是帧率上限，实际帧率还取决于硬件和画质。[更多常见问题](docs/faq.md)
 
-[SHA256SUMS.txt](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.1.0/SHA256SUMS.txt) · [校验下载文件](docs/setup.md)
+### 兼容性与运行环境
 
-## 三步开始
-
-1. 打开工具，点「浏览」选择游戏目录里的 `PetitPlanet.exe`。
-2. 选一个帧率预设，例如 **120 FPS**，也可以直接输入数值。
-3. 点击「启动并解锁」。游戏已经打开且未启用多开或独占全屏时，选择「接管已运行游戏」。
-
-**还是只有 60 帧？** 先在游戏的「设置 → 图像」中检查垂直同步。工具设置的是上限，实际帧率还取决于硬件和画质。[更多常见问题](docs/faq.md)
-
-默认关闭窗口会缩到系统托盘。要切换版本，请先右键托盘图标退出。
+| 版本 | 运行环境 |
+|---|---|
+| Lite | Windows x64 · Rust + Win32 原生单文件，无需安装 .NET |
+| 标准版（WinUI 3） | Windows 10 x64（内部版本 19041 及以上） · [.NET 10 运行时 x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) · [Windows 应用运行时 x64](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/downloads)（已测试版本 2.7.2） |
 
 ## 进一步了解
 
-[文档目录](docs/README.md) · [从旧版迁移设置与查看日志](docs/settings.md) · [工作原理与文件校验](docs/technical.md) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/Sakuralwq/petit-planet-fps-unlocker/issues)
+[文档目录](docs/README.md) · [从旧版迁移设置与查看日志](docs/settings.md) · [工作原理与文件校验](docs/technical.md) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/Sakuralwq/petit-planet-fps-unlocker/issues) · [MIT 许可](LICENSE)
 
-本工具在运行时修改游戏进程中的帧率参数，不改写游戏文件。联网游戏使用第三方工具可能触发风控，请自行评估风险。[MIT 许可](LICENSE)
+> 本项目仅供学习与技术交流使用，请自行评估风险。
