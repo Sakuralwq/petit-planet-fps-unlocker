@@ -155,13 +155,62 @@ pub fn log_config_event(action: &str, success: bool, details: &str) {
     write_entry(if success { "INFO" } else { "WARN" }, "Config", &msg, 0);
 }
 
+fn private_field(message: &str) -> String {
+    let lower = message.to_ascii_lowercase();
+    if lower.contains("launchargs")
+        || lower.contains("commandline")
+        || message.contains("启动参数=")
+    {
+        return "[redacted]".into();
+    }
+    if message.contains('\\')
+        || message.contains("//")
+        || message.contains(":/")
+        || lower.contains("/users/")
+    {
+        return "%USERPROFILE% [path field hidden]".into();
+    }
+    sanitize_log_single_line(message)
+}
+#[test]
+fn hide_ambiguous_fields() {
+    for s in [
+        concat!("C:", r"\Users\Alice Bob,中文\X"),
+        r"\\Host\Share\User",
+        concat!("C:", "/Users/AliceBeta/x"),
+        "launchArgs=secret",
+    ] {
+        assert!(!private_field(s).contains(s));
+        assert!(!private_field(s).contains("Alice"));
+    }
+}
+#[test]
+fn v2_private_fields_bounded_cases() {
+    for user in ["Alice", "Alice B", "AliceBeta", "中 文", "A,B"] {
+        for slash in ["/", "\\"] {
+            for prefix in ["", "path=", "x\n", "启动参数="] {
+                for tail in ["", " report.log", " 共享", ",quoted"] {
+                    let msg = format!("{prefix}Q:{slash}Users{slash}{user}{slash}data{tail}");
+                    let safe = private_field(&msg);
+                    assert!(!safe.contains(user) && !safe.contains("data"), "{msg}");
+                }
+            }
+        }
+    }
+}
 pub fn write_entry(level: &str, category: &str, message: &str, win32_error: i32) {
     let safe_cat = sanitize_log_single_line(if category.trim().is_empty() {
         "General"
     } else {
         category
     });
-    let safe_msg = sanitize_log_single_line(&redact_sensitive_paths(message));
+    let safe_msg = if category == "Module" && message.starts_with("ms=") {
+        clean_log_body(message)
+    } else {
+        private_field(message)
+    };
+    let safe_cat = private_field(&safe_cat);
+    let level = private_field(level);
     let ts = utc_timestamp_iso8601();
     let line = if win32_error != 0 {
         format!(

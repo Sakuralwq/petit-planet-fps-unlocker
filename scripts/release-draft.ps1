@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)][string]$Product,
     [Parameter(Mandatory,ParameterSetName='Check')][switch]$VerifyOnly,
-    [Parameter(Mandatory,ParameterSetName='Draft')][ValidateSet('v1.1.0')][string]$Tag,
+    [Parameter(Mandatory,ParameterSetName='Draft')][string]$Tag,
     [ValidatePattern('^[a-f0-9]{64}$')][string]$ExpectedHash,
     [long]$ExpectedLiteSize,
     [switch]$IncludeSetup,
@@ -13,6 +13,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $repo = 'Sakuralwq/petit-planet-fps-unlocker'
 . "$PSScriptRoot/version.ps1"
+if (!$VerifyOnly -and $Tag -cne "v$version") {throw 'Release tag mismatch'}
 $names = @("$prefix-x64.zip","$prefix-Lite-x64.exe")
 if (!$VerifyOnly -or $IncludeSetup) {
     $setup = Get-Item -LiteralPath (Join-Path $Product "$prefix-Setup-x64.exe")
@@ -35,7 +36,7 @@ function Assert-Version($path, $managed) {
     if ($info.ProductVersion -cne $displayVersion -or $info.FileVersion -cne $fileVersion) { throw "Version mismatch $path (File=$($info.FileVersion), Product=$($info.ProductVersion))" }
     if ($managed -and [Reflection.AssemblyName]::GetAssemblyName($path).Version.ToString() -cne $fileVersion) { throw 'Assembly version mismatch' }
 }
-# v1.1.0 Lite is a native x64 Rust + Win32 executable (no managed assembly header).
+# v1.1.1 Lite is a native x64 Rust + Win32 executable (no managed assembly header).
 Assert-Version $assets[1] $false
 $liteBytes = [IO.File]::ReadAllBytes($assets[1])
 $peOff = [BitConverter]::ToInt32($liteBytes, 0x3C)
@@ -45,7 +46,7 @@ if ($liteBytes[0] -ne 0x4D -or $liteBytes[1] -ne 0x5A -or [BitConverter]::ToUInt
 $temp = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
 $zip = [IO.Compression.ZipFile]::OpenRead($assets[0])
 try {
-    $required = 'LICENSES.txt','启动说明.txt','petit_planet_core.dll','PetitPlanetHudAgent.dll','PetitPlanetMultiAgent.dll','Assets/Farm.png','App.xbf','StandardWindow.xbf','LogView.xbf'
+    $required = 'LICENSES.txt','启动说明.txt','petit_planet_core.dll','PetitPlanetHudAgent.dll','PetitPlanetMultiAgent.dll','PetitPlanetFpsAgent.dll','Assets/Farm.png','App.xbf','StandardWindow.xbf','LogView.xbf'
     foreach ($ext in 'exe','dll','pri','runtimeconfig.json','deps.json') { $required += "PetitPlanetFpsUnlocker.$ext" }
     $seen = @{}
     foreach ($entry in $zip.Entries) {
@@ -63,7 +64,8 @@ try {
         @{ Name='PetitPlanetFpsUnlocker.dll'; Managed=$true },
         @{ Name='petit_planet_core.dll'; Managed=$false },
         @{ Name='PetitPlanetHudAgent.dll'; Managed=$false },
-        @{ Name='PetitPlanetMultiAgent.dll'; Managed=$false }
+        @{ Name='PetitPlanetMultiAgent.dll'; Managed=$false },
+        @{ Name='PetitPlanetFpsAgent.dll'; Managed=$false }
     )) {
         [IO.Compression.ZipFileExtensions]::ExtractToFile($zip.GetEntry($checkItem.Name), $temp)
         try { Assert-Version $temp $checkItem.Managed } finally { Remove-Item -LiteralPath $temp }

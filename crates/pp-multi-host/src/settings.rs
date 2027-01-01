@@ -57,17 +57,14 @@ impl MultiSettings {
             };
             let key = key.trim();
             let val = val.trim();
-            if key == KEY_UNLOCK {
-                if val.eq_ignore_ascii_case("true") {
-                    out.unlock = true;
-                } else if val.eq_ignore_ascii_case("false") {
-                    out.unlock = false;
-                }
-            } else if key == KEY_COUNT
-                && let Ok(n) = val.parse::<i32>()
-                && Self::is_valid_count(n)
-            {
-                out.count = n;
+            if key.eq_ignore_ascii_case(KEY_UNLOCK) {
+                out.unlock = val.eq_ignore_ascii_case("true");
+            } else if key.eq_ignore_ascii_case(KEY_COUNT) {
+                out.count = val
+                    .parse()
+                    .ok()
+                    .filter(|n| Self::is_valid_count(*n))
+                    .unwrap_or(DEFAULT_COUNT);
             }
         }
         out
@@ -81,7 +78,9 @@ impl MultiSettings {
         for raw in extra.split('\n') {
             let line = raw.trim_end_matches('\r');
             let key = line.split_once('=').map(|(k, _)| k.trim());
-            if key == Some(KEY_UNLOCK) || key == Some(KEY_COUNT) {
+            if key.is_some_and(|k| {
+                k.eq_ignore_ascii_case(KEY_UNLOCK) || k.eq_ignore_ascii_case(KEY_COUNT)
+            }) {
                 continue;
             }
             if line.is_empty() && raw.is_empty() {
@@ -115,6 +114,22 @@ fn sanitize_extra_tail(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn last_duplicate_wins_even_when_invalid() {
+        for tail in ["", "bad", "11"] {
+            let mut text = format!(
+                "UnlockMultiInstance=true\nMultiInstanceCount=5\nunlockmultiinstance={tail}\nMULTIINSTANCECOUNT={tail}\nX=中文"
+            );
+            assert_eq!(MultiSettings::from_extra(&text), MultiSettings::default());
+            MultiSettings::default().write_into_extra(&mut text);
+            assert_eq!(
+                text.to_lowercase().matches("multiinstancecount=").count(),
+                1
+            );
+            assert!(text.contains("X=中文"));
+        }
+    }
 
     #[test]
     fn missing_invalid_and_bounds_fall_back_safely() {

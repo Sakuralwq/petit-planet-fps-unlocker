@@ -1,5 +1,6 @@
 param(
-    [string]$OutputPath = ""
+    [string]$OutputPath = "",
+    [switch]$SkipFpsAgentBuild
 )
 
 $ErrorActionPreference = 'Stop'
@@ -19,11 +20,21 @@ if (-not [string]::IsNullOrWhiteSpace($outputDir) -and -not (Test-Path $outputDi
 
 Push-Location $repoRoot
 try {
-    & cargo build --profile release-lite --locked -p pp-lite
+    # Build the shared Minimal FPS agent and regenerate its compressed embedded resource first.
+    if (-not $SkipFpsAgentBuild) {
+        & "$PSScriptRoot/build-fps-agent.ps1" | Out-Host
+    }
+    # Rebuild std with original abort profile, matching rust-src required.
+    $oldBootstrap,$oldFlags=$env:RUSTC_BOOTSTRAP,$env:RUSTFLAGS
+    try {
+        $env:RUSTC_BOOTSTRAP='1'
+        $env:RUSTFLAGS='-C target-feature=+crt-static -C link-arg=/NODEFAULTLIB:libucrt.lib -C link-arg=ucrt.lib -Zlocation-detail=none -C link-arg=/MAP:target/lite.map'
+        & cargo build '-Zbuild-std=std,panic_abort' '-Zbuild-std-features=' --target x86_64-pc-windows-msvc --profile release-lite --locked -p pp-lite
+    } finally { $env:RUSTC_BOOTSTRAP,$env:RUSTFLAGS=$oldBootstrap,$oldFlags }
     if ($LASTEXITCODE -ne 0) {
         throw "Rust Lite build failed ($LASTEXITCODE)"
     }
-    $built = Join-Path $repoRoot 'target\release-lite\PetitPlanetFpsUnlocker-Lite.exe'
+    $built = Join-Path $repoRoot 'target\x86_64-pc-windows-msvc\release-lite\PetitPlanetFpsUnlocker-Lite.exe'
     if (-not (Test-Path -LiteralPath $built)) {
         throw "Expected built Lite binary missing: $built"
     }

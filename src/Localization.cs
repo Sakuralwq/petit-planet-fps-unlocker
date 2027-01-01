@@ -41,6 +41,42 @@ namespace PetitPlanetFpsUnlocker
         {
             var table = new Dictionary<string,string[]>(StringComparer.Ordinal);
             AddEntry Add = table.Add;
+            Add("配置损坏。选择“是”恢复已验证备份，选择“否”查看其他选项。", "Settings are damaged. Select Yes to restore a validated backup or No for more options.", "設定損毀。選擇「是」還原已驗證的備份，或選擇「否」查看其他選項。", "設定が破損しています。「はい」で確認済みのバックアップを復元し、「いいえ」で他の選択肢を表示します。", "설정이 손상되었습니다. 예를 선택하면 검증된 백업을 복원하고 아니요를 선택하면 다른 옵션을 표시합니다.");
+            Add("保留损坏原件并以默认配置启动？选择“否”安全退出。", "Keep the damaged original and start with defaults? Select No to exit safely.", "保留損毀的原檔並以預設值啟動？選擇「否」安全結束。", "破損した元のファイルを残して既定値で起動しますか？「いいえ」で安全に終了します。", "손상된 원본을 보관하고 기본값으로 시작할까요? 아니요를 선택하면 안전하게 종료합니다.");
+            Add("配置损坏，未找到可读取且通过校验的备份。保留原件并以默认配置启动？选择“否”安全退出。", "Settings are damaged. No readable backup passed validation. Keep the original and start with defaults? Select No to exit safely.", "設定損毀，沒有可讀且通過驗證的備份。保留原檔並以預設值啟動？選擇「否」安全結束。", "設定が破損し、有効なバックアップがありません。元のファイルを残して既定値で起動しますか？「いいえ」で安全に終了します。", "설정이 손상되었고 검증된 백업이 없습니다. 원본을 보관하고 기본값으로 시작할까요? 아니요를 선택하면 안전하게 종료합니다.");
+            Add("原件已另存为 .damaged 文件。", "The original was saved as a .damaged file.", "原檔已另存為 .damaged 檔案。", "元のファイルは .damaged として保存されました。", "원본을 .damaged 파일로 저장했습니다.");
+            Add("配置在恢复期间发生变化，已停止操作。", "Settings changed during recovery. Recovery stopped.", "還原時設定已變更，已停止操作。", "復元中に設定が変更されたため停止しました。", "복원 중 설정이 변경되어 중지했습니다.");
+            Add("配置超限或无法重读，原件未更改，编辑已保留为草稿。", "Settings exceed the limit or cannot be read back. Original unchanged. Draft saved.", "設定過大或無法讀回，原件未變更，已保留草稿。", "設定が大きすぎるか再読込できません。元の設定を変更せず下書きを保存しました。", "설정이 너무 크거나 다시 읽을 수 없습니다. 원본을 유지하고 초안을 저장했습니다.");
+            Add("配置超限或无法重读，原件未更改，草稿未能写入。", "Settings exceed the limit or cannot be read back. Original unchanged. Draft could not be saved.", "設定過大或無法讀回，原件未變更，無法保留草稿。", "設定が大きすぎるか再読込できません。元の設定は保持され、下書きの保存に失敗しました。", "설정이 너무 크거나 다시 읽을 수 없습니다. 원본은 유지되었고 초안을 저장할 수 없습니다.");
+            Add("配置暂存核验失败，原件未更改。", "Staged settings failed verification. The original is unchanged.", "暫存設定未通過驗證，原檔未變更。", "一時設定の確認に失敗しました。元の設定は保持されます。", "임시 설정 검증에 실패했습니다. 원본은 유지됩니다.");
+            Add("可见性监控启动失败，已保留前台目标。", "Visibility tracking failed to start. The foreground target is unchanged.", "可見度監控啟動失敗，已保留前景目標。", "表示状態の監視を開始できず、前面の目標値を維持しました。", "표시 상태 추적을 시작하지 못해 전경 목표를 유지합니다.");
+            Add("路径超出缓冲区容量。", "The path exceeds the buffer capacity.", "路徑超過緩衝區容量。", "パスがバッファ容量を超えています。", "경로가 버퍼 용량을 초과합니다.");
+            Add("关闭全部实例", "Close all instances", "關閉全部實例", "すべてのインスタンスを終了", "모든 인스턴스 닫기");
+            Add("已取消强制结束", "Force quit cancelled", "已取消強制結束", "強制終了をキャンセルしました", "강제 종료 취소됨");
+            Add("关闭未送达或未完成", "Close request undelivered or incomplete", "關閉請求未送達或未完成", "終了要求が未達または未完了です", "종료 요청 미전달 또는 미완료");
+            Add("状态待确认", "Status unconfirmed", "狀態待確認", "状態未確認", "상태 미확인");
+            Add("保留运行", "Kept running", "保留執行", "実行を継続", "계속 실행");
+            Add("启动或接管时访问被拒，请核对文件来源和实际权限。", "Access denied during startup or attachment. Check the file source and permissions.", "啟動或接管時存取被拒，請核對檔案來源和實際權限。", "起動または接続時にアクセスが拒否されました。ファイルの入手元と権限を確認してください。", "시작 또는 연결 시 액세스가 거부되었습니다. 파일 출처와 권한을 확인하세요.");
+            Add("运行时访问被拒。游戏仍在运行，监控和调帧已停止，无法重试本次会话。", "Access denied while running. The game is still running. Monitoring and FPS control stopped. This session cannot be retried.", "執行時存取被拒。遊戲仍在執行，監控和幀率調整已停止，無法重試本次工作階段。", "実行中にアクセスが拒否されました。ゲームは実行中ですが、監視と FPS 調整は停止しました。再試行できません。", "실행 중 액세스가 거부되었습니다. 게임은 실행 중이며 모니터링과 FPS 조정이 중지되었습니다. 재시도할 수 없습니다.");
+            Add("运行时访问被拒。进程状态未知，监控和调帧已停止，无法重试本次会话。", "Access denied while running. Process state unknown. Monitoring and FPS control stopped. This session cannot be retried.", "執行時存取被拒。處理程序狀態未知，監控和幀率調整已停止，無法重試本次工作階段。", "実行中にアクセスが拒否されました。プロセスの状態は不明です。監視と FPS 調整を停止しました。再試行できません。", "실행 중 액세스가 거부되었습니다. 프로세스 상태를 알 수 없습니다. 모니터링과 FPS 조정이 중지되었으며 재시도할 수 없습니다.");
+            Add("当前上限无法确认，请检查游戏内帧率设置。", "Current cap unknown. Check the in-game FPS settings.", "目前上限無法確認，請檢查遊戲內幀率設定。", "現在の上限は不明です。ゲーム内の FPS 設定を確認してください。", "현재 제한을 알 수 없습니다. 게임 내 FPS 설정을 확인하세요.");
+            Add("上次核验的后台上限为 {0} FPS，返回前台后可能仍受限。", "The last verified background cap was {0} FPS. It may persist in the foreground.", "上次核驗的背景上限為 {0} FPS，返回前景後可能仍受限。", "最後に確認したバックグラウンドの上限は {0} FPS です。復帰後も制限が残る可能性があります。", "마지막으로 확인된 백그라운드 제한은 {0} FPS입니다. 복귀 후에도 제한될 수 있습니다.");
+            Add("自行退出","Exited independently","自行退出","自動的に終了","자체 종료");
+            Add("已保存，尚未应用。请重试应用。","Saved but not applied. Try Apply again.","已儲存，尚未套用。請重試套用。","保存済みです。もう一度適用してください。","저장되었습니다. 적용을 다시 시도하세요.");
+            Add("已回收", "Exited and cleaned up", "已回收", "終了、解放済み", "종료 및 정리 완료");
+            Add("未完成核验", "Verification incomplete", "驗證尚未完成", "確認未完了", "검증 미완료");
+            Add("未完成核验，回收待确认", "Verification incomplete, cleanup pending", "尚未完成驗證，回收待確認", "確認未完了、終了を確認中", "검증 미완료, 정리 확인 대기 중");
+            Add("未尝试", "Not attempted", "未嘗試", "未試行", "시도하지 않음");
+            Add("已取消", "Cancelled", "已取消", "キャンセル済み", "취소됨");
+            Add("已停止管理", "Management stopped", "已停止管理", "管理を停止しました", "관리 중지됨");
+            Add("仍在清理", "Cleaning up", "正在清理", "終了処理中", "정리 중");
+            Add("前台目标已核验", "Foreground target verified", "前景目標已驗證", "前面の目標値を確認済み", "전경 목표 확인 완료");
+            Add("无法安全恢复帧率", "Could not safely restore FPS", "無法安全還原幀率", "FPS を安全に復元できません", "FPS를 안전하게 복원할 수 없음");
+            Add("帧率未核验", "FPS unverified", "幀率未驗證", "FPS 未確認", "FPS 미확인");
+            Add("显示恢复待确认", "Display recovery pending", "顯示還原待確認", "画面の復元を確認中", "화면 복원 대기 중");
+            Add("无待处理显示恢复", "No pending display recovery", "沒有待處理的顯示還原", "保留中の画面復元なし", "대기 중인 화면 복원 없음");
+            Add("显示恢复未完成", "Display recovery incomplete", "顯示還原未完成", "画面の復元が未完了", "화면 복원 미완료");
+
             Add("已停止管理，游戏将继续运行。", "Management stopped. The game will continue running.", "已停止管理，遊戲將繼續執行。", "管理を停止しました。ゲームは続行されます。", "관리를 중지했습니다. 게임은 계속 실행됩니다.");
             Add("帧率上限已核对为 {0} FPS", "FPS limit verified at {0} FPS", "影格速率上限已驗證為 {0} FPS", "FPS 上限を {0} FPS で確認しました", "FPS 상한이 {0} FPS로 확인되었습니다");
             Add("后台上限已核对为 {0} FPS", "Background FPS limit verified at {0} FPS", "背景上限已驗證為 {0} FPS", "バックグラウンド上限を {0} FPS で確認しました", "백그라운드 상한이 {0} FPS로 확인되었습니다");
@@ -339,7 +375,6 @@ namespace PetitPlanetFpsUnlocker
             Add("特征码已就绪", "signature ready", "特徵碼已就緒", "シグネチャ準備完了", "시그니처 준비됨");
             Add("游戏界面", "Game HUD", "遊戲介面", "ゲーム HUD", "게임 HUD");
             Add("隐藏或恢复主 HUD。快捷键仅在游戏前台生效，多开时仅控制主实例。", "Hide or restore the main HUD. The shortcut works only when the game is in the foreground, and controls only the primary instance in multi-account mode.", "隱藏或還原主 HUD。快速鍵僅於遊戲前景生效，多開時僅控制主實例。", "メイン HUD を非表示または復元します。ショートカットはゲームが前面にある時のみ有効で、多重起動時はメインインスタンスのみ制御します。", "메인 HUD를 숨기거나 복원합니다. 단축키는 게임이 포그라운드에 있을 때만 작동하며, 다중 실행 시 기본 인스턴스만 제어합니다.");
-            Add("启用时会加载第三方组件，可能带来账号风险。", "Enabling loads a third-party component and may put your account at risk.", "啟用時會載入第三方元件，可能帶來帳號風險。", "有効化するとサードパーティ製コンポーネントを読み込みます。アカウントリスクが伴う場合があります。", "활성화하면 서드파티 구성 요소를 로드하며 계정 위험이 따를 수 있습니다.");
             Add("连接并同步", "Connect & sync", "連線並同步", "接続して同期", "연결 및 동기화");
             Add("重新同步状态", "Resync status", "重新同步狀態", "状態を再同期", "상태 다시 동기화");
             Add("隐藏主 HUD", "Hide main HUD", "隱藏主 HUD", "メイン HUD を隠す", "메인 HUD 숨기기");
@@ -435,9 +470,23 @@ namespace PetitPlanetFpsUnlocker
             Add("PID {0}：正在初始化；目标 {1} FPS。", "PID {0}: initializing; target {1} FPS.", "PID {0}：正在初始化；目標 {1} FPS。", "PID {0}: 初期化中、目標 {1} FPS。", "PID {0}: 초기화 중, 목표 {1} FPS.");
             Add("PID {0}：运行中，已核验上限 {1} FPS，目标 {2} FPS。", "PID {0}: running, verified limit {1} FPS, target {2} FPS.", "PID {0}：執行中，已驗證上限 {1} FPS，目標 {2} FPS。", "PID {0}: 実行中、確認済み上限 {1} FPS、目標 {2} FPS。", "PID {0}: 실행 중, 확인된 상한 {1} FPS, 목표 {2} FPS.");
             Add("PID {0}：运行中，已核验上限 {1} FPS，目标输入待确认。", "PID {0}: running, verified limit {1} FPS, target input pending.", "PID {0}：執行中，已驗證上限 {1} FPS，目標輸入待確認。", "PID {0}: 実行中、確認済み上限 {1} FPS、目標値の入力を確認してください。", "PID {0}: 실행 중, 확인된 상한 {1} FPS, 목표 입력 확인 대기.");
+            Add("保留恢复记录并退出？","Keep the recovery record and exit?", "保留還原記錄並退出？","復元記録を残して終了しますか？","복구 기록을 남기고 종료할까요?");
+            Add("HUD 连接失败，请核对权限并使用同一发行包修复组件。","HUD connection failed. Check permissions and repair using the same release.","HUD 連線失敗，請核對權限並使用同一發行包修復元件。","HUD 接続に失敗しました。権限を確認し、同じリリースで修復してください。","HUD 연결 실패. 권한을 확인한 후 동일한 릴리스로 복구하세요.");
+            Add("核心组件无法加载或版本不匹配，请使用同一发行包中的文件。","Core unavailable or incompatible. Use all files from the same release.","核心元件無法載入或版本不符，請使用同一發行包中的檔案。","コアを読み込めません。同一リリースのファイルを使用してください。","코어를 불러올 수 없습니다. 동일한 릴리스의 파일을 사용하세요.");
+            Add("前往帧率控制", "Go to FPS control", "前往幀率控制", "FPS 設定へ", "FPS 설정으로 이동");
+            Add("多开实例管理", "Manage instances", "多開實例管理", "インスタンス管理", "인스턴스 관리");
+            Add("按序号保存，减少数量后仍会保留。全部恢复会重置实例 1–10。", "Presets stay with each slot even when hidden. Reset applies to slots 1–10.", "依編號保存，減少數量後仍保留。全部還原會重設實例 1–10。", "非表示の設定も保存されます。一括リセットは 1～10 が対象です。", "숨긴 설정도 유지됩니다. 전체 초기화는 1–10번에 적용됩니다.");
+            Add("全部恢复为全局设置", "Reset all to global", "全部還原為全域設定", "すべて共通設定に戻す", "모두 전역 설정으로 복원");
+            Add("跟随全局", "Follow global", "跟隨全域", "共通設定を使用", "전역 설정 사용");
+            Add("停止管理并保留游戏", "Stop managing and keep games open", "停止管理並保留遊戲", "ゲームを残して管理を停止", "게임을 유지하고 관리 중지");
+            Add("请求关闭本工具启动的全部 {0} 个实例？", "Ask all {0} clients launched by this tool to exit?", "要求關閉本工具啟動的全部 {0} 個實例？", "このツールで起動した全 {0} 件を終了しますか？", "이 도구에서 시작한 {0}개 모두에 종료를 요청할까요?");
+            Add("强制结束", "Force quit", "強制結束", "強制終了", "강제 종료");
+            Add("实例 {0} 未退出。强制结束可能丢失未保存的内容，确定继续？", "Instance {0} is still open. Force quit and risk losing unsaved changes?", "實例 {0} 仍在執行。強制結束可能遺失未儲存內容，確定繼續？", "インスタンス {0} が応答しません。未保存の内容が失われる可能性があります。強制終了しますか？", "인스턴스 {0}이 종료되지 않았습니다. 저장하지 않은 내용이 사라질 수 있습니다. 강제로 종료할까요?");
+            Add("等待退出", "Waiting for exit", "等待退出", "終了待ち", "종료 대기 중");
+            Add("无法确认进程状态，已停止操作。", "Process state unknown. Operation stopped.", "無法確認處理程序狀態，已停止操作。", "状態不明のため中止しました。", "프로세스 상태를 확인할 수 없어 중지했습니다.");
+            Add("关闭游戏", "Close game", "關閉遊戲", "ゲーム終了", "게임 닫기");
             Add("多账号多开", "Multi-account", "多帳號多開", "マルチアカウント多重起動", "다계정 다중 실행");
             Add("使用不同账号启动多个客户端，可分别调整帧率或关闭。多开时不支持接管已运行的游戏。", "Launch multiple clients with different accounts, and adjust FPS or close each separately. Attaching to a running game is not supported in this mode.", "使用不同帳號啟動多個用戶端，可分別調整影格速率或關閉。多開時不支援接管已執行的遊戲。", "別々のアカウントで複数クライアントを起動し、個別にフレームレート調整や終了ができます。多重起動中は実行中のゲームの引き継ぎに非対応です。", "서로 다른 계정으로 여러 클라이언트를 실행하고 개별적으로 프레임 속도를 조정하거나 닫을 수 있습니다. 다중 실행 중에는 실행 중인 게임 연결을 지원하지 않습니다.");
-            Add("同一账号重复登录会被强制下线。使用第三方组件可能带来账号风险。", "Signing into the same account twice forces a logout. Using third-party components may put your account at risk.", "同一帳號重複登入會被強制下線。使用第三方元件可能帶來帳號風險。", "同じアカウントで重複ログインすると強制ログアウトされます。サードパーティ製コンポーネントの使用にはアカウントリスクが伴う場合があります。", "같은 계정으로 중복 로그인하면 강제 로그아웃됩니다. 서드파티 구성 요소 사용에는 계정 위험이 따를 수 있습니다.");
             Add("多开启动失败", "Multi-instance launch failed", "多開啟動失敗", "多重起動の開始に失敗しました", "다중 실행 시작 실패");
             Add("多开启动未完成。", "Multi-instance launch did not complete.", "多開啟動未完成。", "多重起動の開始が完了しませんでした。", "다중 실행 시작이 완료되지 않았습니다.");
             Add("无法加载多开组件，请检查安装文件是否完整。", "Cannot load the multi-instance component. Check your installation.", "無法載入多開元件，請檢查安裝檔案是否完整。", "多重起動用のコンポーネントを読み込めません。インストール内容を確認してください。", "다중 실행 구성 요소를 불러올 수 없습니다. 설치 파일을 확인하세요.");
@@ -562,6 +611,10 @@ namespace PetitPlanetFpsUnlocker
                 return index - 2 < words.Length && !string.IsNullOrEmpty(words[index - 2]) ? words[index - 2] : words[0];
             if ((key.IndexOf('\n') >= 0 || key.IndexOf('\r') >= 0) && !key.StartsWith("恢复未完成，已保留记录。", StringComparison.Ordinal))
                 return string.Join("\n", Array.ConvertAll(key.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n'), T));
+            const string capPrefix="上次核验的后台上限为 ",capSuffix=" FPS，返回前台后可能仍受限。";
+            if(key.StartsWith(capPrefix,StringComparison.Ordinal) && key.EndsWith(capSuffix,StringComparison.Ordinal)
+                && int.TryParse(key.Substring(capPrefix.Length,key.Length-capPrefix.Length-capSuffix.Length),out int cap) && cap is >=1 and <=1000)
+                return string.Format(T(capPrefix+"{0}"+capSuffix),cap);
             const string engineLead = "引擎信息：";
             if (key.StartsWith(engineLead, StringComparison.Ordinal) && key.Length > engineLead.Length)
             {

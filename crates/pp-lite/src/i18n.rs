@@ -43,7 +43,7 @@ pub fn resolve_current(preference: &str) -> Lang {
     resolve(preference, &system_locale_tag())
 }
 
-const EXACT_COUNT: usize = 166;
+const EXACT_COUNT: usize = 167;
 
 // Readable source-of-truth translation table evaluated strictly at compile time into
 // `EXACT_HASHES` + `EXACT_META` + `EXACT_EN_BLOB` (so neither a ~7.1 KiB `.text` match tree
@@ -307,6 +307,7 @@ const EXACT_PAIRS: [(&str, &str); EXACT_COUNT] = [
         "Verifying installation path or process. Try again later.",
     ),
     ("正在清理", "Cleaning up"),
+    ("清空", "Clear"),
     ("浏览...", "Browse..."),
     ("游戏不可见时降至", "While hidden, use"),
     (
@@ -553,8 +554,37 @@ pub fn t(lang: Lang, key: &str) -> String {
     if lang == Lang::ZhCn || key.is_empty() {
         return key.to_string();
     }
+    match key {
+        "启动或接管时访问被拒，请核对文件来源和实际权限。" => return "Access denied during startup or attachment. Check the file source and permissions.".into(),
+        "运行时访问被拒。游戏仍在运行，监控和调帧已停止，无法重试本次会话。" => return "Access denied while running. The game is still running. Monitoring and FPS control stopped. This session cannot be retried.".into(),
+        "运行时访问被拒。进程状态未知，监控和调帧已停止，无法重试本次会话。" => return "Access denied while running. Process state unknown. Monitoring and FPS control stopped. This session cannot be retried.".into(),
+        "当前上限无法确认，请检查游戏内帧率设置。" => return "Current cap unknown. Check the in-game FPS settings.".into(),
+        "配置损坏。选择“是”恢复已验证备份，选择“否”查看其他选项。" =>return "Settings are damaged. Select Yes to restore a validated backup or No for more options.".into(),
+        "保留损坏原件并以默认配置启动？选择“否”安全退出。" =>return "Keep the damaged original and start with defaults? Select No to exit safely.".into(),
+        "配置损坏，未找到可读取且通过校验的备份。保留原件并以默认配置启动？选择“否”安全退出。" =>return "Settings are damaged. No readable backup passed validation. Keep the original and start with defaults? Select No to exit safely.".into(),
+        "原件已另存为 .damaged 文件。" =>return "The original was saved as a .damaged file.".into(),
+        "配置在恢复期间发生变化，已停止操作。" =>return "Settings changed during recovery. Recovery stopped.".into(),
+        "配置超限或无法重读，原件未更改，编辑已保留为草稿。" =>return "Settings exceed the limit or cannot be read back. Original unchanged. Draft saved.".into(),
+        "配置超限或无法重读，原件未更改，草稿未能写入。" =>return "Settings exceed the limit or cannot be read back. Original unchanged. Draft could not be saved.".into(),
+        "配置暂存核验失败，原件未更改。" =>return "Staged settings failed verification. The original is unchanged.".into(),
+        "可见性监控启动失败，已保留前台目标。" =>return "Visibility tracking failed to start. The foreground target is unchanged.".into(),
+        "路径超出缓冲区容量。" =>return "The path exceeds the buffer capacity.".into(),
+        "启用内置帧率代理（默认开启，修改进程，存在风险）" =>return "Enable in-process FPS agent (on by default; modifies the game process, use at your own risk)".into(),
+        "默认开启。代理在启动时注入游戏进程并在进程内维持帧率，模块不隐藏；关闭后仅用外部监控，保护收紧时会安全停止调帧。" =>return "On by default. Injected at launch to maintain FPS in-process; the module is not hidden. When off, only external monitoring is used and access denial stops control safely.".into(),
+        _=>{}
+    }
     if let Some(en) = exact_en(key) {
         return en.to_string();
+    }
+    if let Some(n) = key
+        .strip_prefix("上次核验的后台上限为 ")
+        .and_then(|s| s.strip_suffix(" FPS，返回前台后可能仍受限。"))
+        .and_then(|s| s.parse::<u16>().ok())
+        .filter(|n| (1..=1000).contains(n))
+    {
+        return format!(
+            "The last verified background cap was {n} FPS. It may persist in the foreground."
+        );
     }
     if (key.contains('\n') || key.contains('\r')) && !key.starts_with("恢复未完成，已保留记录。")
     {
@@ -799,4 +829,18 @@ mod tests {
         assert!(rec.starts_with("Recovery incomplete. Record retained."));
         assert!(rec.contains("Reconnect the original display"));
     }
+}
+
+#[test]
+fn v3_runtime_denial() {
+    let s = t(
+        Lang::En,
+        "运行时访问被拒。游戏仍在运行，监控和调帧已停止，无法重试本次会话。\nEnumProcessModulesEx (5)\n上次核验的后台上限为 27 FPS，返回前台后可能仍受限。\n当前上限无法确认，请检查游戏内帧率设置。",
+    );
+    assert!(
+        s.is_ascii()
+            && s.contains("27 FPS")
+            && s.contains("EnumProcessModulesEx (5)")
+            && !s.contains("administrator")
+    );
 }

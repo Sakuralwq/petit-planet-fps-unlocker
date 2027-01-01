@@ -23,15 +23,17 @@ Open `%LOCALAPPDATA%\PetitPlanetFpsUnlocker` in File Explorer. To back up your s
 
 ## Adjust FPS
 
-The six fixed v1.1.0 presets are 60, 90, 120, 240, 360 and 480 FPS. While playing, switch via the tray or enter an integer from 1 to 1000. Press Enter or leave the field to confirm. Esc restores the last valid value. Each arrow changes the cap by 1 FPS. The displayed value is the cap.
+The six fixed v1.1.1 presets are 60, 90, 120, 240, 360 and 480 FPS. While playing, switch via the tray or enter an integer from 1 to 1000. Press Enter or leave the field to confirm. Esc restores the last valid value. Each arrow changes the cap by 1 FPS. The displayed value is the cap.
 
-Standard starts with multi-account launching off and one client selected (range 1–10). Use different accounts. Reusing an account may force a logout. You can adjust or close clients individually. Attach and auto-attach are unavailable in this mode. Both multi-account launching and HUD controls load third-party components and may put your account at risk.
+The built-in FPS agent is enabled by default in both editions. Turn it off in settings to use external process monitoring instead. A transient IPC disconnect recreates the agent session using the latest FPS target; stopping management restores the original value.
+
+Standard starts with multi-account launching off and one client selected (range 1–10). Use different accounts. You can adjust or close clients individually. Attach and auto-attach are unavailable in this mode.
 
 Show or hide the main HUD with the game in the foreground. The shortcut only controls the primary client and never transfers to a secondary client. Restore the HUD before quitting if you want it visible.
 
 Cancellation or a partial failure only requests closure of verified, directly created clients in that batch. A request does not confirm exit. Check pending clients and close them manually if needed. Processes of uncertain ownership are left alone. Stopping single-client management or quitting the tool leaves the game running.
 
-Multi-account mode preserves validated user arguments and skips automatic display, resolution, exclusive mode and monitor arguments. It does not change desktop, window or priority settings. Each new client starts at TargetFps. Standard loads PetitPlanetMultiAgent.dll for multi-account launches and PetitPlanetHudAgent.dll on HUD connection. Check package integrity and permissions if loading fails. Background calls into the game can still cause HUD instability.
+Multi-account mode preserves validated user arguments and skips automatic display, resolution, exclusive mode and monitor arguments. It does not change desktop, window or priority settings. Each numbered client follows the global target by default. You can save a separate 1–1000 FPS target on the Frame Rate page. Lowering the instance count keeps the hidden presets. Standard loads PetitPlanetMultiAgent.dll for multi-account launches and PetitPlanetHudAgent.dll on HUD connection. Check package integrity and permissions if loading fails. Background calls into the game can still cause HUD instability.
 
 <a id="save"></a>
 
@@ -53,6 +55,8 @@ Local logs include versions, file checks, module boundaries and error codes. The
 
 Agent logs in %ProgramData%\PetitPlanetMultiAgent\logs are limited to 64 KiB per file. Startup cleanup targets 32 files and only removes matching files at least one hour old. Recent files, concurrent launches and deletion failures can temporarily exceed the target.
 
+FPS agent status is recorded as `Agent/Apply`, `Agent/Heartbeat` and `Agent/StopRestore`; diagnostics distinguish `Active`, `Retry`, `Fallback` and `Restored`.
+
 <a id="keys"></a>
 
 ## Common settings
@@ -65,6 +69,7 @@ Agent logs in %ProgramData%\PetitPlanetMultiAgent\logs are limited to 64 KiB per
 | `MinimizeToTrayOnClose` | bool | `True` | Hide to tray when clicking the window close button (exit via tray menu) |
 | `LaunchArgs` | string | `Empty` | Optional command-line arguments passed to the game (e.g., `-popupwindow`; CR/LF/NUL and unmatched quotes are rejected) |
 | `AutoAttach` / `AutoClose` / `ReduceBackground` | bool | `False` | Discovery, automatic exit, background limit |
+| `FpsAgent` | bool | `True` | Built-in FPS agent in both editions; off uses external process monitoring |
 | `BackgroundFps` | int | 30 | Background cap, 1–1000 |
 | `WindowMode` / `MonitorId` / `Priority` | mixed | Unchanged, primary, preserve priority | Display and priority |
 | `CustomMode` / `ChangeDesktop` | bool | `False` | Custom size and temporary desktop mode |

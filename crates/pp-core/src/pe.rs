@@ -429,8 +429,9 @@ pub fn find_unique_pattern_in_source<S: ByteSource>(
 
     while remaining > 0 {
         let to_read = (buf_size - carry).min(remaining);
-        if !src.read_exact_at(read_cursor, &mut buffer[carry..carry + to_read]) {
-            break;
+        if to_read == 0 || !src.read_exact_at(read_cursor, &mut buffer[carry..carry + to_read]) {
+            // A partial scan can never establish uniqueness.
+            return (None, 0, 0);
         }
         read_cursor += to_read as u64;
         remaining -= to_read;
@@ -659,4 +660,26 @@ mod tests {
         assert_eq!(found2, None);
         assert_eq!(count2, 2);
     }
+}
+
+#[test]
+fn incomplete_tail_invalidates_earlier_match() {
+    struct Short;
+    impl ByteSource for Short {
+        fn len(&self) -> u64 {
+            300000
+        }
+        fn read_exact_at(&mut self, off: u64, b: &mut [u8]) -> bool {
+            if off != 0 {
+                return false;
+            }
+            b[..6].copy_from_slice(&[1, 2, 3, 4, 5, 6]);
+            true
+        }
+    }
+    let pat = [1, 2, 3, 4, 5, 6].map(Some);
+    assert_eq!(
+        find_unique_pattern_in_source(&mut Short, 0, 300000, &pat),
+        (None, 0, 0)
+    );
 }

@@ -197,7 +197,9 @@ pub fn show_tray_context_menu(
                 );
             }
             let quick_w = to_wide_null(&i18n::t(lang, "快捷切换帧率"));
-            AppendMenuW(hmenu, MF_POPUP, sub as usize, quick_w.as_ptr());
+            if AppendMenuW(hmenu, MF_POPUP, sub as usize, quick_w.as_ptr()) == 0 {
+                DestroyMenu(sub);
+            }
         }
 
         AppendMenuW(hmenu, MF_SEPARATOR, 0, std::ptr::null());

@@ -11,6 +11,11 @@ Test(Read().Count==0,"missing");
 File.WriteAllText(file,"");
 Test(Read().Count==0,"empty");
 const string line="[2026-12-16T22:12:10.000Z] [v1.0.3-dev] [WARN] [Test] ";
+foreach(string diagnostic in new[]{"class=Transient retries=1 result=Retry","error=未知 process=Running class=Found result=Revalidate","stage=Startup/DLL api=GetMappedFileNameW error=5 process=Unverified class=AccessDenied result=Stop"}){
+    File.WriteAllLines(file,new[]{line+"ms=85293 "+diagnostic,line+"ms=85293 "+diagnostic+"PRIVATE123"});
+    var tested=Read();
+    Test(tested.Count==2 && tested.Any(r=>r.Text.Contains(diagnostic)) && tested.All(r=>!r.Text.Contains("PRIVATE123")),"V3 module log "+diagnostic);
+}
 File.WriteAllText(file+".1",line+"Event=Stopped; PID=101\n");
 File.WriteAllLines(file,new[]{line+"Event=Exited; PID=102",line+@"D:\Users\PRIVATE123",line+"username=PRIVATE123",line+"token PRIVATE123",
   line+"note=PRIVATE123",line+"stage=Runtime note=PRIVATE123 TargetFps=144",

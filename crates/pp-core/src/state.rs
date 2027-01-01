@@ -208,7 +208,7 @@ impl ModuleResult {
     }
 
     pub fn code_text(&self) -> String {
-        if self.error == 0 {
+        if self.error == 0 && self.state != ModuleState::Found {
             "未知".to_string()
         } else {
             self.error.to_string()
@@ -216,6 +216,12 @@ impl ModuleResult {
     }
 
     pub fn message(&self) -> String {
+        if self.error == 5 {
+            return format!(
+                "启动或接管时访问被拒，请核对文件来源和实际权限。\n{} (5)",
+                self.api
+            );
+        }
         let cause = match self.state {
             ModuleState::Absent => "完整枚举未找到 UnityPlayer.dll",
             ModuleState::Duplicate => "发现多个同名模块",

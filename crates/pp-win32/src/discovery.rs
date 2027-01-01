@@ -572,7 +572,13 @@ pub fn check_game_already_running(
         if exe_name.eq_ignore_ascii_case(target_name) {
             let pid = entry.th32ProcessID;
             // SAFETY: Query process image name with limited rights.
-            let raw_h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+            let raw_h = unsafe {
+                OpenProcess(
+                    PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+                    0,
+                    pid,
+                )
+            };
             let Some(h) = OwnedHandle::from_raw(raw_h) else {
                 let err = last_win32_error();
                 if err == 87 {
@@ -618,5 +624,28 @@ pub fn check_game_already_running(
         }
         more = unsafe { Process32NextW(snap.raw(), &mut entry) != 0 };
     }
-    (RunningInstanceCheckResult::NotRunning, None)
+    enumeration_end(last_win32_error())
+}
+fn enumeration_end(code: i32) -> (RunningInstanceCheckResult, Option<String>) {
+    if code == 18 {
+        (RunningInstanceCheckResult::NotRunning, None)
+    } else {
+        (
+            RunningInstanceCheckResult::CheckFailed,
+            Some(format!("进程枚举中断 (Win32={code})，请重试。")),
+        )
+    }
+}
+#[test]
+fn only_no_more_files_is_success() {
+    for code in [0, 5, 6, 87, 299] {
+        assert!(matches!(
+            enumeration_end(code).0,
+            RunningInstanceCheckResult::CheckFailed
+        ));
+    }
+    assert!(matches!(
+        enumeration_end(18).0,
+        RunningInstanceCheckResult::NotRunning
+    ));
 }

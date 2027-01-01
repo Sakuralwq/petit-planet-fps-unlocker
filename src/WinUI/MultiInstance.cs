@@ -9,6 +9,29 @@ using Windows.System;
 
 namespace PetitPlanetFpsUnlocker;
 
+// Wrap whole control groups at their measured width, including localized button labels.
+internal sealed partial class InstanceControls : Panel
+{
+    private Windows.Foundation.Size Layout(double width,bool arrange)
+    {
+        double x=0,y=0,height=0,used=0;
+        foreach(var element in Children)
+        {
+            if(element.Visibility==Visibility.Collapsed)continue;
+            if(!arrange) element.Measure(new Windows.Foundation.Size(width,double.PositiveInfinity));
+            var size=element.DesiredSize;
+            if(x>0 && x+size.Width>width) {y+=height+4; x=height=0;}
+            if(arrange) element.Arrange(new Windows.Foundation.Rect(x,y,size.Width,size.Height));
+            height=Math.Max(height,size.Height);
+            used=Math.Max(used,x+size.Width);
+            x+=size.Width+12;
+        }
+        return new Windows.Foundation.Size(used,y+height);
+    }
+    protected override Windows.Foundation.Size MeasureOverride(Windows.Foundation.Size size)=>Layout(size.Width,false);
+    protected override Windows.Foundation.Size ArrangeOverride(Windows.Foundation.Size size){ Layout(size.Width,true);return size;}
+}
+
 // Multi-account launch controls (opt-in, default off) and per-instance session rows.
 // The frozen native HUD module is never modified; HUD code continues to bind only to `engine`
 // (instance 1). Extra instances have their own native FPS engines and never receive HUD commands.
@@ -26,7 +49,10 @@ public sealed partial class StandardWindow
         internal Button Close;
         internal Button EndManagement;
         internal string InputError;
-        internal long InputErrorGeneration;
+        internal CheckBox Follow;
+        internal bool Dirty, Filling;
+        internal long Edit, ErrorGeneration;
+        internal TextBlock Hint;
     }
 
     private sealed class ExtraBinding
@@ -59,8 +85,22 @@ public sealed partial class StandardWindow
             MultiCount.SelectedIndex = configured - 1;
         }
         finally { fillingMulti = false; }
-        MultiUnlock.Toggled += MultiToggleChanged;
-        MultiCount.SelectionChanged += MultiCountChanged;
+        MultiUnlock.Toggled += (s,e)=>GuardState(()=>MultiToggleChanged(s,e));
+        MultiCount.SelectionChanged += (s,e)=>GuardState(()=>MultiCountChanged(s,e));
+        GoToRate.Click += (_,_)=>{
+            Nav.SelectedItem=NavRate;
+            Post(()=>{
+                if(currentPageKey!="Rate" || MultiManagement.Visibility!=Visibility.Visible) return;
+                Body.UpdateLayout();
+                if(multiRows.Count!=0) multiRows[0].Target.Focus(FocusState.Keyboard);
+                MultiHeading.StartBringIntoView(new BringIntoViewOptions { VerticalAlignmentRatio=0,AnimationDesired=false });
+            });
+        };
+        ResetInstances.Click += (_,_)=>GuardState(()=>SaveInstance(-1,0));
+        StopInstances.Click += async (_,_)=>{
+            try{ await commands.StopAllAsync(); }
+            catch(NativeStateReadException ex){RejectUnknownExit(ex);}
+        };
         commands.ExtraEngineCreated = AttachExtraEngine;
         commands.ExtraEngineRemoving = DetachExtraEngine;
         commands.StopCompleted = OnStopCompleted;
@@ -89,6 +129,7 @@ public sealed partial class StandardWindow
         }
         commands.Cancel();
         commands.Reset(true);
+        commands.ApplySaved(0,commands.InstanceCount);
         paused = false;
         pendingExits.Clear();
         if (!desired) commands.TrimIdleExtraEngines(1, CanDisposeExtraEngine);
@@ -271,21 +312,13 @@ public sealed partial class StandardWindow
         try { st = source.CaptureStatus(); }
         catch (NativeStateReadException ex) { RejectUnknownExit(ex); return; }
         if (st.SessionGeneration != generation || st.State != EngineState.GameExited || !st.CloseAfterExit) return;
-        if (commands.Stopping)
-        {
-            if (!UiContract.ShouldDeferAutoQuitDuringStop(st.State, st.CloseAfterExit,
-                commands.Stopping, commands.Pending, commands.Closing)) return;
-        }
-        else if (!UiContract.ShouldAutoQuit(st.State, st.CloseAfterExit, false,
-            commands.Busy, commands.Stopping, commands.Pending)) return;
-
         if (pendingEpoch != epoch)
         {
             pendingExits.Clear();
             pendingEpoch = epoch;
         }
         if (!pendingExits.Contains((source, generation))) pendingExits.Add((source, generation));
-        if (commands.Stopping) { ScheduleRender(); return; }
+        if (commands.Busy || commands.Pending) { ScheduleRender(); return; }
         TryCompleteAutoQuit();
     }
 
@@ -298,6 +331,8 @@ public sealed partial class StandardWindow
     private bool TryCompleteAutoQuit(bool closeSucceeded = true)
     {
         if (pendingExits.Count == 0) return false;
+        if (closeSucceeded && (commands.Busy || commands.Pending || modal)) return false;
+        if (conflict || pendingRetry.HasAny || Array.Exists(commands.PendingApply,x=>x) || multiRows.Exists(r=>r.Dirty)) {pendingExits.Clear();return false;}
         if (!closed && !inQuit && !closing && closeSucceeded && !commands.Busy && !commands.Pending)
         {
             bool confirmed;
@@ -307,7 +342,7 @@ public sealed partial class StandardWindow
                 confirmed = commands.HasConfirmedDeferredAutoCloseExit(pendingExits, cfg.UnlockMultiInstance, cfg.MultiInstanceCount);
             }
             catch (NativeStateReadException ex) { RejectUnknownExit(ex); return false; }
-            if (confirmed && pendingEpoch == System.Threading.Volatile.Read(ref exitEpoch))
+            if (UiContract.ShouldCompleteDeferredStopAutoQuit(true,closeSucceeded,false,commands.Busy,commands.Stopping,commands.Pending,closing,confirmed) && pendingEpoch == System.Threading.Volatile.Read(ref exitEpoch))
             {
                 // Keep the identities, never just a boolean, across nested modal loops.
                 if (modal) return false;
@@ -322,6 +357,7 @@ public sealed partial class StandardWindow
 
     private static void ApplyMultiRowLanguage(MultiRow row)
     {
+        SetContent(row.Follow,Localization.T("跟随全局"));
         SetText(row.TargetLabel, Localization.T("目标帧率"));
         SetContent(row.Apply, Localization.T("设定帧率"));
         SetContent(row.Close, Localization.T("关闭此实例"));
@@ -359,6 +395,9 @@ public sealed partial class StandardWindow
         AutomationProperties.SetAutomationId(status, "MultiRowStatus" + (index + 1));
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
         var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var follow = new CheckBox { MinWidth=0 };
+        AutomationProperties.SetAutomationId(follow,"MultiFollow"+(index+1));
         var targetLabel = new TextBlock { Text = "目标帧率", VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetAutomationId(targetLabel, "MultiTargetLabel" + (index + 1));
         var target = new TextBox { Width = 96, VerticalAlignment = VerticalAlignment.Center };
@@ -372,65 +411,140 @@ public sealed partial class StandardWindow
         controls.Children.Add(targetLabel);
         controls.Children.Add(target);
         controls.Children.Add(apply);
-        controls.Children.Add(close);
-        controls.Children.Add(endMgmt);
+        actions.Children.Add(close);
+        actions.Children.Add(endMgmt);
         root.Children.Add(title);
         root.Children.Add(status);
-        root.Children.Add(controls);
+        var hint=new TextBlock{TextWrapping=TextWrapping.Wrap,Visibility=Visibility.Collapsed};
+        AutomationProperties.SetAutomationId(hint,"MultiInputHint"+(index+1));
+        AutomationProperties.SetLiveSetting(hint,AutomationLiveSetting.Polite);
+        root.Children.Add(hint);
+        var line = new InstanceControls();
+        line.Children.Add(follow);
+        line.Children.Add(controls);
+        line.Children.Add(actions);
+        root.Children.Add(line);
         MultiRowsPanel.Children.Add(root);
         int captured = index;
-        apply.Click += (_, _) => ApplyInstanceTarget(captured);
-        close.Click += async (_, _) => await CloseInstanceRowAsync(captured);
-        endMgmt.Click += (_, _) => EndFailedInstanceRow(captured);
-        target.KeyDown += (_, e) =>
-        {
-            if (e.Key != VirtualKey.Enter) return;
-            e.Handled = true;
-            ApplyInstanceTarget(captured);
-        };
         var row = new MultiRow
         {
             Index = index,
             Root = root,
             Title = title,
-            Status = status,
+            Status = status, Hint=hint,
             TargetLabel = targetLabel,
             Target = target,
+            Follow = follow,
             Apply = apply,
             Close = close,
             EndManagement = endMgmt
         };
+        target.TextChanging+=(_,_)=>{
+            if(!row.Filling) {row.Edit++;row.Dirty=true;row.InputError=null;row.Hint.Visibility=Visibility.Collapsed;}
+        };
+        target.KeyDown+=(_,e)=>{
+            if(e.Key==VirtualKey.Escape) {
+                e.Handled=true;
+                row.Edit++; row.Dirty=false; row.InputError=null;row.Hint.Visibility=Visibility.Collapsed;
+                GuardState(()=>ShowPreset(row,config.Preset(index),config.TargetFps));
+            } else if(e.Key==VirtualKey.Enter) {
+                e.Handled=true;
+                GuardState(()=>ApplyInstanceTarget(index));
+            }
+        };
+        target.LostFocus+=(_,_)=>{
+            var version=row.Edit;
+            Post(()=>{
+                if(row.Dirty && version==row.Edit && row.InputError==null && index<multiRows.Count && multiRows[index]==row)
+                    ApplyInstanceTarget(index);
+            });
+        };
+        apply.Click+=(_,_)=>GuardState(()=>ApplyInstanceTarget(captured));
+        follow.Click+=(_,_)=>GuardState(()=>SaveInstance(index,follow.IsChecked==true?0:config.TargetFps));
+        close.Click+=async (_,_)=>{
+            try {await CloseInstanceRowAsync(captured);} catch(NativeStateReadException ex){RejectUnknownExit(ex);}
+        };
+        endMgmt.Click+=(_,_)=>GuardState(()=>EndFailedInstanceRow(captured));
         ApplyMultiRowLanguage(row);
         multiRows.Add(row);
         return row;
     }
 
-    private void ApplyInstanceTarget(int index)
+    private static void ShowPreset(MultiRow row,int preset,int global)
     {
-        if (!ready || closed || closing || commands.Busy || Demo) return;
-        if (index < 0 || index >= multiRows.Count || index >= commands.InstanceCount) return;
-        var row = multiRows[index];
-        var eng = commands.EngineAt(index);
-        if (!UiContract.Integer(row.Target.Text, 1, 1000, out int value))
+        row.Follow.IsChecked=preset==0;
+        if(row.Dirty) return;
+        string value=(preset==0?global:preset).ToString();
+        if(row.Target.Text==value) return;
+        row.Filling=true;
+        try {row.Target.Text=value;} finally {row.Filling=false;}
+    }
+
+    private bool SaveInstance(int index,int value)
+    {
+        if(!ready || closed || closing || commands.Busy || commands.Pending || Demo) return false;
+        int start=index<0?0:index,end=index<0?10:index+1;
+        var original=new int[10];
+        for(int i=start;i<end;i++) original[i]=config.Preset(i);
+        for(int i=start;i<end;i++) config.Preset(i,value);
+        if(!config.Save(out string error))
         {
-            row.InputError = "目标帧率请输入 1–1000 的整数。";
-            row.InputErrorGeneration = eng.SessionGeneration;
+            for(int i=start;i<end;i++) config.Preset(i,original[i]);
+            if(index>=0){
+                var failed=multiRows[index];
+                failed.InputError=error;
+                failed.ErrorGeneration=index<commands.InstanceCount?commands.EngineAt(index).SessionGeneration:0;
+            }
+            if(IsExternalConflict(config,error)) failedExternalConflict=true;
+            OptionFailure(error);
             Render();
-            return;
+            return false;
         }
-        row.InputError = null;
-        extraMessages.Remove(eng);
-        if (index == 0)
-        {
-            // Instance 1 stays the primary/config-bound engine: existing global rate controls keep
-            // working unchanged. Setting here also persists the default used at next launch.
-            Target(value);
+        for(int i=start;i<end;i++) {
+            if(i<multiRows.Count){
+                var row=multiRows[i];
+                row.Edit++; row.Dirty=false;
+                row.InputError=null;
+                ShowPreset(row,value,config.TargetFps);
+            }
         }
-        else
-        {
-            eng.TargetFps = value;
+        bool applied=commands.ApplySaved(start,end);
+        if(config.LastSaveOutcome==AppConfig.SaveOutcome.CommittedCleanupFailed) Status(config.LastCleanupWarning,false,true);
+        Render();
+        return applied;
+    }
+
+    private bool ApplyInstanceTarget(int index)
+    {
+        if(!ready || closed || closing || commands.Busy || Demo || (uint)index>=multiRows.Count) return false;
+        var row=multiRows[index];
+        if(!row.Dirty && commands.PendingApply[index]){
+            bool ok=commands.ApplySaved(index,index+1);
             Render();
+            return ok;
         }
+        return UiContract.CommitRow(row.Target.Text,row.Dirty,row.Edit,row.Edit,
+            n=>SaveInstance(index,n),()=>{
+                row.Edit++;row.Dirty=false;
+                row.InputError="目标帧率请输入 1–1000 的整数。";
+                row.ErrorGeneration=index<commands.InstanceCount ? commands.EngineAt(index).SessionGeneration : 0;
+                ShowPreset(row,config.Preset(index),config.TargetFps);
+                Render();
+            });
+    }
+
+    private bool CommitRows()
+    {
+        for(int i=0;i<multiRows.Count;i++){
+            var row=multiRows[i];
+            if((!row.Dirty && !commands.PendingApply[i]) || ApplyInstanceTarget(i))continue;
+            Restore();
+            Nav.SelectedItem=NavRate;
+            row.Target.Focus(FocusState.Programmatic);
+            row.Target.StartBringIntoView();
+            return false;
+        }
+        return true;
     }
 
     private async Task CloseInstanceRowAsync(int index)
@@ -494,9 +608,15 @@ public sealed partial class StandardWindow
         bool canConfigure = !busy && !occupied && !Demo;
         SetEnabled(MultiUnlock, canConfigure);
         SetEnabled(MultiCount, canConfigure);
-        if (!multi)
+        SetVisibility(GoToRate, multi ? Visibility.Visible : Visibility.Collapsed);
+        int needed=Math.Max(multiRows.FindLastIndex(r=>r.Dirty || r.InputError!=null),
+            Array.FindLastIndex(commands.PendingApply,x=>x))+1;
+        SetVisibility(MultiManagement,multi || needed>0 ? Visibility.Visible : Visibility.Collapsed);
+        SetVisibility(StopInstances,occupied && multi ? Visibility.Visible : Visibility.Collapsed);
+        SetEnabled(StopInstances,!busy && !Demo);
+        SetEnabled(ResetInstances,!busy && !Demo);
+        if (!multi && needed==0)
         {
-            if (!busy && !occupied && multiRows.Count > 0) TrimMultiRows(0);
             SetVisibility(MultiRowsPanel, Visibility.Collapsed);
             SetText(MultiStatusText, Localization.T("多开已关闭"));
             return;
@@ -511,8 +631,8 @@ public sealed partial class StandardWindow
                 break;
             }
         }
-        int shown = UiContract.ComputeVisibleMultiRowCount(configured, lastOccupiedIndex);
-        if (!busy && multiRows.Count > shown) TrimMultiRows(shown);
+        int shown = Math.Max(needed,multi ? UiContract.ComputeVisibleMultiRowCount(configured, lastOccupiedIndex) : 0);
+        if (!busy && multiRows.Count > shown && !multiRows.Exists(r=>r.Dirty)) TrimMultiRows(shown);
         SetVisibility(MultiRowsPanel, shown > 0 ? Visibility.Visible : Visibility.Collapsed);
         while (multiRows.Count < shown) CreateMultiRow(multiRows.Count);
         for (int i = 0; i < multiRows.Count; i++)
@@ -523,38 +643,32 @@ public sealed partial class StandardWindow
             if (!visible) continue;
             string titleText = string.Format(Localization.T(i == 0 ? "实例 {0}（主实例）" : "实例 {0}"), i + 1);
             SetText(row.Title, titleText);
-            if (i >= existing)
+            int preset=config.Preset(i);
+            int targetFps=preset==0?cfg.TargetFps:preset;
+            ShowPreset(row,preset,cfg.TargetFps);
+            SetEnabled(row.Follow,!busy&&!Demo);
+            SetEnabled(row.Apply,!busy&&!Demo);
+            SetEnabled(row.Target,!busy&&!Demo);
+            if(row.InputError!=null && i<existing && !row.Dirty &&
+                (snapshots[i].SessionGeneration!=row.ErrorGeneration ||
+                (snapshots[i].State!=EngineState.Idle && !UiContract.ShouldKeepMultiInputError(snapshots[i].State,snapshots[i].SessionGeneration,row.ErrorGeneration))))
+                row.InputError=null;
+            string hint=row.InputError ?? (commands.PendingApply[i]?"已保存，尚未应用。请重试应用。":null);
+            SetVisibility(row.Hint,hint==null?Visibility.Collapsed:Visibility.Visible);
+            SetText(row.Hint,hint==null?"":Localization.T(hint));
+            if(i>=existing)
             {
-                row.InputError = null;
-                int defaultFps = AppConfig.ClampFps(cfg.TargetFps);
-                SetText(row.Status, string.Format(Localization.T("未启动。启动时将使用 {0} FPS。"), defaultFps));
-                string defaultFpsText = defaultFps.ToString();
-                if (row.Target.FocusState == FocusState.Unfocused && row.Target.Text != defaultFpsText)
-                    row.Target.Text = defaultFpsText;
-                SetEnabled(row.Apply, false);
-                SetEnabled(row.Close, false);
-                SetEnabled(row.Target, false);
-                SetVisibility(row.EndManagement, Visibility.Collapsed);
-                SetEnabled(row.EndManagement, false);
+                SetText(row.Status,string.Format(Localization.T("未启动。启动时将使用 {0} FPS。"),targetFps));
+                SetEnabled(row.Close,false);
+                SetVisibility(row.EndManagement,Visibility.Collapsed);
                 continue;
             }
-            var eng = commands.EngineAt(i);
-            ref readonly var snap = ref snapshots[i];
+            var eng=commands.EngineAt(i);
+            ref readonly var snap=ref snapshots[i];
 
-            if (row.InputError != null && !UiContract.ShouldKeepMultiInputError(snap.State, snap.SessionGeneration, row.InputErrorGeneration))
-                row.InputError = null;
-
-            int targetFps = snap.TargetFps > 0 ? snap.TargetFps : cfg.TargetFps;
-            string targetFpsText = targetFps.ToString();
-            if (row.Target.FocusState == FocusState.Unfocused && row.InputError == null && row.Target.Text != targetFpsText)
-                row.Target.Text = targetFpsText;
-
+            if(commands.PendingApply[i]) targetFps=snap.TargetFps;
             string text;
-            if ((snap.State == EngineState.Monitoring || snap.State == EngineState.Initializing) && row.InputError != null)
-            {
-                text = Localization.T(row.InputError);
-            }
-            else if (snap.State == EngineState.Monitoring && row.Target.FocusState != FocusState.Unfocused)
+            if (snap.State == EngineState.Monitoring && row.Target.FocusState != FocusState.Unfocused)
             {
                 text = string.Format(Localization.T("PID {0}：运行中，已核验上限 {1} FPS，目标输入待确认。"), snap.ActivePid, snap.EffectiveFps);
             }
@@ -581,7 +695,7 @@ public sealed partial class StandardWindow
                         text = Localization.T("已停止管理（游戏可能仍在运行）。");
                         break;
                     default:
-                        text = string.Format(Localization.T("未启动。启动时将使用 {0} FPS。"), AppConfig.ClampFps(cfg.TargetFps));
+                        text = string.Format(Localization.T("未启动。启动时将使用 {0} FPS。"), targetFps);
                         break;
                 }
                 if (extraMessages.TryGetValue(eng, out var msg))
@@ -597,14 +711,14 @@ public sealed partial class StandardWindow
 
             bool isError = snap.State == EngineState.MonitoringError;
             bool liveForControls = snap.IsRunning || snap.State is EngineState.Initializing or EngineState.Monitoring;
-            SetEnabled(row.Target, liveForControls && !busy && !Demo);
-            SetEnabled(row.Apply, liveForControls && !busy && !Demo);
+
             SetEnabled(row.Close, (liveForControls || isError) && !busy && !closing && !Demo);
             SetVisibility(row.EndManagement, isError ? Visibility.Visible : Visibility.Collapsed);
             SetEnabled(row.EndManagement, isError && !busy && !closing && !Demo);
         }
         string summary;
-        if (busy && commands.Pending) summary = string.Format(Localization.T("多开已开启：正在启动 {0} 个实例，请稍候…"), configured);
+        if (!multi) summary=Localization.T("多开已关闭");
+        else if (busy && commands.Pending) summary = string.Format(Localization.T("多开已开启：正在启动 {0} 个实例，请稍候…"), configured);
         else if (live > 0) summary = string.Format(Localization.T("多开已开启：当前 {0} 个实例由工具管理（配置 {1} 个）。每个实例的帧率目标独立，可单独调整或关闭。"), live, configured);
         else if (occupied) summary = Localization.T("多开已开启：存在监控异常的实例，可关闭或结束管理后重试。");
         else summary = string.Format(Localization.T("多开已开启：点击「启动并解锁」将依次拉起 {0} 个客户端。"), configured);

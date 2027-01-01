@@ -2,6 +2,20 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范，版本号遵循 [语义化版本 (Semantic Versioning)](https://semver.org/lang/zh-CN/)。
 
+## [1.1.1](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/tag/v1.1.1) - 2027-01-01
+
+- 针对约 85 秒监控停止问题（#1/#2）修复：两版内置帧率代理默认开启、设置可关；IPC 重连后按最新目标重建代理会话，停止管理恢复原值。待受影响环境复测确认。
+- 标准版将逐实例设置与关闭操作移至「帧率控制」，可在启动前按序号保存独立目标或跟随全局。批量关闭时先请求正常退出。
+- 加强组件一致性检查，调整显示恢复、配置保存、长路径与托盘重建处理。
+- 缩减 Lite 可执行文件和标准版 Windows SDK 投影程序集的体积。
+
+**English**
+
+- Targeted the monitoring stop after about 85 seconds (#1/#2). The built-in FPS agent is enabled by default in both editions and configurable in settings. IPC reconnection rebuilds its session using the latest target; stopping management restores the original value. Confirmation in affected environments is pending.
+- Standard moves per-client settings and closure controls to Frame Rate. Save a separate target by client number before launch or follow the global target. Batch closure requests normal exit first.
+- Strengthened component consistency checks and improved display recovery, settings persistence, long paths and tray reconstruction.
+- Reduced the Lite executable and Standard Windows SDK projection assembly sizes.
+
 ## [1.1.0](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/tag/v1.1.0) - 2026-12-30
 
 - 两版改用 Rust 核心。Lite 改为原生 Win32 单文件，无需安装 .NET。

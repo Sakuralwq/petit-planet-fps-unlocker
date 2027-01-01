@@ -9,7 +9,7 @@
     <WindowsAppSDKDeploymentManagerInitialize>false</WindowsAppSDKDeploymentManagerInitialize>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <PlatformTarget>x64</PlatformTarget>
-    <Version>1.1.0</Version>
+    <Version>1.1.1</Version>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <AssemblyName>PetitPlanetFpsUnlocker</AssemblyName>
     <ApplicationIcon>Assets/Farm.ico</ApplicationIcon>
@@ -31,6 +31,8 @@
     <Content Update="Assets/Farm.png" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(RustTargetDir)\petit_planet_core.dll" Link="petit_planet_core.dll" Condition="Exists('$(RustTargetDir)\petit_planet_core.dll')" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="$(RustTargetDir)\PetitPlanetHudAgent.dll" Link="PetitPlanetHudAgent.dll" Condition="Exists('$(RustTargetDir)\PetitPlanetHudAgent.dll')" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(RustTargetDir)\PetitPlanetMultiAgent.dll" Link="PetitPlanetMultiAgent.dll" Condition="Exists('$(RustTargetDir)\PetitPlanetMultiAgent.dll')" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(RustTargetDir)\PetitPlanetFpsAgent.dll" Link="PetitPlanetFpsAgent.dll" Condition="Exists('$(RustTargetDir)\PetitPlanetFpsAgent.dll')" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Compile Include="../AssemblyInfo.cs" />
     <Compile Include="../Localization.cs" />
     <Compile Include="../SessionCommands.cs" />

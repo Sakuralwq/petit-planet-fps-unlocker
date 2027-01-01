@@ -53,10 +53,12 @@ const IDC_OPT_DESKTOP: u16 = 3113;
 const IDC_OPT_PRIORITY: u16 = 3114;
 const IDC_OPT_CLOSE: u16 = 3115;
 const IDC_OPT_BACKUP: u16 = 3116;
+const IDC_OPT_AGENT: u16 = 3117;
 
 const CLASS_NAME: &str = "PP_Lite_OptionsDialog";
 
 pub struct OptionsResult {
+    pub failed: bool,
     pub saved: bool,
     pub lang_changed: bool,
     pub cleanup_warning: Option<String>,
@@ -75,6 +77,7 @@ struct DialogState<'a> {
     monitors: Vec<MonitorTarget>,
     lang: Lang,
     lang_changed: bool,
+    failed: bool,
     saved: bool,
     cleanup_warning: Option<String>,
     dpi: u32,
@@ -101,6 +104,7 @@ struct DialogState<'a> {
     edt_bg: HWND,
     lbl_bg_tail: HWND,
     chk_close: HWND,
+    chk_agent: HWND,
     edt_req: HWND,
     lbl_feedback: HWND,
     btn_backup: HWND,
@@ -157,6 +161,7 @@ pub fn show_options_dialog(owner: HWND, owner_cfg: &mut AppConfig) -> OptionsRes
             monitors,
             lang,
             lang_changed: false,
+            failed: false,
             saved: false,
             cleanup_warning: None,
             dpi,
@@ -182,6 +187,7 @@ pub fn show_options_dialog(owner: HWND, owner_cfg: &mut AppConfig) -> OptionsRes
             edt_bg: null_mut(),
             lbl_bg_tail: null_mut(),
             chk_close: null_mut(),
+            chk_agent: null_mut(),
             edt_req: null_mut(),
             lbl_feedback: null_mut(),
             btn_backup: null_mut(),
@@ -199,7 +205,7 @@ pub fn show_options_dialog(owner: HWND, owner_cfg: &mut AppConfig) -> OptionsRes
         left: 0,
         top: 0,
         right: scale_dpi(496, dpi),
-        bottom: scale_dpi(497, dpi),
+        bottom: scale_dpi(535, dpi),
     };
     unsafe {
         AdjustWindowRectExForDpi(&mut rc, style, 0, ex_style, dpi);
@@ -222,6 +228,7 @@ pub fn show_options_dialog(owner: HWND, owner_cfg: &mut AppConfig) -> OptionsRes
         );
         if hwnd.is_null() {
             return OptionsResult {
+                failed: false,
                 saved: false,
                 lang_changed: false,
                 cleanup_warning: None,
@@ -270,6 +277,7 @@ pub fn show_options_dialog(owner: HWND, owner_cfg: &mut AppConfig) -> OptionsRes
 
     let st = host.state.borrow();
     OptionsResult {
+        failed: st.failed && !st.saved,
         saved: st.saved,
         lang_changed: st.lang_changed,
         cleanup_warning: st.cleanup_warning.clone(),
@@ -314,6 +322,7 @@ impl<'a> DialogState<'a> {
         self.lbl_bg_tail = create_child(p, "STATIC", "", 0, st_lbl, 0, f);
 
         self.chk_close = create_child(p, "BUTTON", "", 0, st_chk, IDC_OPT_CLOSE, f);
+        self.chk_agent = create_child(p, "BUTTON", "", 0, st_chk, IDC_OPT_AGENT, f);
         self.edt_req = create_child(
             p,
             "EDIT",
@@ -363,6 +372,7 @@ impl<'a> DialogState<'a> {
             self.edt_bg,
             self.lbl_bg_tail,
             self.chk_close,
+            self.chk_agent,
             self.edt_req,
             self.lbl_feedback,
             self.btn_backup,
@@ -402,12 +412,13 @@ impl<'a> DialogState<'a> {
         place_dpi(self.lbl_bg_tail, 250, 300, 226, 22, d);
 
         place_dpi(self.chk_close, 18, 335, 452, 22, d);
-        place_dpi(self.edt_req, 18, 360, 460, 20, d);
-        place_dpi(self.lbl_feedback, 18, 384, 460, 52, d);
+        place_dpi(self.chk_agent, 18, 360, 460, 22, d);
+        place_dpi(self.edt_req, 18, 388, 460, 20, d);
+        place_dpi(self.lbl_feedback, 18, 410, 460, 40, d);
 
-        place_dpi(self.btn_backup, 174, 442, 90, 32, d);
-        place_dpi(self.btn_save, 280, 442, 90, 32, d);
-        place_dpi(self.btn_cancel, 380, 442, 90, 32, d);
+        place_dpi(self.btn_backup, 174, 472, 90, 32, d);
+        place_dpi(self.btn_save, 280, 472, 90, 32, d);
+        place_dpi(self.btn_cancel, 380, 472, 90, 32, d);
     }
 
     fn populate_values(&mut self) {
@@ -428,6 +439,7 @@ impl<'a> DialogState<'a> {
         set_checked(self.chk_desktop, self.draft.change_desktop);
         set_checked(self.chk_lower, self.draft.reduce_background);
         set_checked(self.chk_close, self.draft.auto_close);
+        set_checked(self.chk_agent, self.draft.fps_agent);
         set_text(self.edt_w, &self.draft.width.to_string());
         set_text(self.edt_h, &self.draft.height.to_string());
         set_text(self.edt_hz, &self.draft.refresh.to_string());
@@ -520,6 +532,10 @@ impl<'a> DialogState<'a> {
             self.chk_close,
             &i18n::t(l, "游戏退出并完成恢复后关闭解锁器"),
         );
+        set_text(
+            self.chk_agent,
+            &i18n::t(l, "启用内置帧率代理（默认开启，修改进程，存在风险）"),
+        );
         set_text(self.btn_backup, &i18n::t(l, "另存草稿"));
         set_text(self.btn_save, &i18n::t(l, "保存"));
         set_text(self.btn_cancel, &i18n::t(l, "取消"));
@@ -529,6 +545,11 @@ impl<'a> DialogState<'a> {
                 self.hwnd,
                 self.chk_lower,
                 &i18n::t(l, "最小化、隐藏或完全遮挡时才降帧，部分可见不降帧。"),
+            );
+            tip.set(
+                self.hwnd,
+                self.chk_agent,
+                &i18n::t(l, "默认开启。代理在启动时注入游戏进程并在进程内维持帧率，模块不隐藏；关闭后仅用外部监控，保护收紧时会安全停止调帧。"),
             );
         }
         self.render_feedback();
@@ -686,6 +707,7 @@ impl<'a> DialogState<'a> {
             return false;
         }
 
+        self.draft.fps_agent = is_checked(self.chk_agent);
         if is_backup {
             match config_store::preserve_draft(&self.draft) {
                 Ok((msg, _)) => self.set_feedback_raw(msg),
@@ -695,6 +717,7 @@ impl<'a> DialogState<'a> {
         }
 
         if let Err(err) = config_store::save_options(self.owner_cfg, &mut self.draft) {
+            self.failed = true;
             self.set_feedback_raw_with_suffix(err, " 可继续编辑、重试或另存草稿。");
             set_visible(self.btn_backup, true);
             return false;
@@ -772,9 +795,10 @@ unsafe extern "system" fn dialog_wndproc(
                     }
                     (IDC_OPT_CANCEL, BN_CLICKED) | (2, BN_CLICKED) => host.done.set(true),
                     (IDC_OPT_CURRENT_MODE, BN_CLICKED) => state.on_current_mode(),
-                    (IDC_OPT_CUSTOM | IDC_OPT_DESKTOP | IDC_OPT_LOWER, BN_CLICKED) => {
-                        state.refresh_options()
-                    }
+                    (
+                        IDC_OPT_CUSTOM | IDC_OPT_DESKTOP | IDC_OPT_LOWER | IDC_OPT_AGENT,
+                        BN_CLICKED,
+                    ) => state.refresh_options(),
                     (IDC_OPT_MODE, CBN_SELCHANGE) => state.refresh_options(),
                     (IDC_OPT_LANG, CBN_SELCHANGE) => state.on_lang_change(),
                     (
@@ -791,7 +815,8 @@ unsafe extern "system" fn dialog_wndproc(
             let rect = unsafe { *(lparam as *const RECT) };
             if let Ok(mut state) = host.state.try_borrow_mut() {
                 state.dpi = if new_dpi == 0 { 96 } else { new_dpi };
-                state.fonts = UiFonts::create_for_dpi(state.dpi);
+                let fonts = UiFonts::create_for_dpi(state.dpi);
+                let _previous = std::mem::replace(&mut state.fonts, fonts);
                 state.apply_fonts();
                 state.layout_controls();
             }

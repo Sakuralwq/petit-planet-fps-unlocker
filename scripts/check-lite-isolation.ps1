@@ -7,13 +7,14 @@ $root = Split-Path -Parent $PSScriptRoot
 if (!(Test-Path -LiteralPath $LiteExe)) { throw "Lite binary not found: $LiteExe" }
 $bytes = [IO.File]::ReadAllBytes($LiteExe)
 
-# Standard-edition-only business markers. Deliberately do NOT reject generic Win32 APIs such as
-# WriteProcessMemory/ReadProcessMemory/VirtualQueryEx: Existing FPS control needs them.
+# Standard-edition-only business markers. Generic Win32 APIs used by the shared default-on FPS
+# agent host (CreateRemoteThread/VirtualAllocEx) and external fallback (Write/ReadProcessMemory)
+# are intentionally allowed; HUD and multi-instance components remain forbidden in Lite.
 $forbidden = @(
     'PetitPlanetHudAgent','PetitPlanetMultiAgent','pp-multi-agent','pp-multi-host',
     'guard-event isolated','notify-register','HoYoG-','MultiInstanceCount','UnlockMultiInstance',
     'Multi-instance','MultiInstance','PP_MULTI_AGENT_PATH','PP_MULTI_AGENT_LOG','PP_MULTI_AGENT_LOG_DIR',
-    'CreateRemoteThread','VirtualAllocEx','NtRaiseHardError'
+    'NtRaiseHardError'
 )
 $utf8 = [Text.UTF8Encoding]::new($false, $false)
 $unicode = [Text.UnicodeEncoding]::new($false, $false, $true)

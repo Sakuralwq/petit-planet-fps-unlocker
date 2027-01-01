@@ -28,7 +28,7 @@ Check the tray first. Launching again requests the existing window. If the tray 
 
 ### What do errors 5 and 740 mean?
 
-Error 5 means access denied. Error 740 requires elevation. Stop and check [file provenance and checksums](setup.en.md#verify) and permissions. Start normally and only run as administrator if you trust the file and need elevation. System protection can also block access.
+Error 5 means access denied. Error 740 requires elevation. Stop and check [file provenance and checksums](setup.en.md#verify) and permissions. Start normally and only run as administrator if you trust the file and need elevation. System protection can also block access. With the built-in FPS agent enabled, it maintains the cap inside the game process. With it disabled, runtime access denial stops external FPS writes.
 
 <a id="monitor"></a>
 
@@ -40,11 +40,13 @@ The tool stopped because it could not verify the target address. Include the Uni
 
 ### How do I resume monitoring?
 
-Retry monitoring to revalidate the original game process using its existing handle. If the game restarted, attach to the new instance.
+Retry the original session only when Retry monitoring is available; the tool rechecks process identity. With the FPS agent disabled, runtime access denial (error 5) immediately stops external FPS writes and the original session is not retried. End management and check file provenance and actual permissions. If the game restarted, attach to the new instance.
+
+After monitoring stops, the current cap is unknown. If the last verified background cap was low, it may remain low after returning to the foreground; check the in-game FPS setting. The verified cap and actual rendered FPS are separate measurements. Record launch, monitoring stop, scene changes, minimization and FPS changes separately, and include redacted logs.
 
 <a id="limits"></a>
 
 ## Known limitations and pending checks
 
-- Multi-monitor setups and exclusive fullscreen in v1.0.2 still need verification. [Issue #1](https://github.com/Sakuralwq/petit-planet-fps-unlocker/issues/1) tracks the interruption after about 85 seconds and monitoring across scenes.
+- The interruption after about 85 seconds reported in [Issue #1](https://github.com/Sakuralwq/petit-planet-fps-unlocker/issues/1) / [Issue #2](https://github.com/Sakuralwq/petit-planet-fps-unlocker/issues/2) has been specifically addressed in 1.1.1; confirmation by retesting in affected environments is pending. Multi-monitor setups, exclusive fullscreen and monitoring across scenes remain pending checks.
 - Long-term resource usage, permission combinations and official multi-instance support (error 0100) remain unverified.

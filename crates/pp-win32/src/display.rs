@@ -656,14 +656,17 @@ impl DisplayManager {
     }
 
     pub fn recover(&mut self) -> Option<String> {
-        if !self.journal.exists() {
+        if matches!(self.journal.try_exists(), Ok(false)) {
             return None;
         }
         let mut guidance =
             r"恢复记录损坏或不可读。请备份 %LOCALAPPDATA%\PetitPlanetFpsUnlocker\display-recovery.dat 并反馈。"
                 .to_string();
         let res = (|| -> Result<(), String> {
-            let bytes = fs::read(&self.journal).map_err(|e| e.to_string())?;
+            let mut bytes = Vec::new();
+            fs::File::open(&self.journal)
+                .and_then(|f| f.take(16385).read_to_end(&mut bytes))
+                .map_err(|e| e.to_string())?;
             if bytes.len() > 16384 {
                 return Err("corrupt".to_string());
             }
@@ -1223,8 +1226,8 @@ impl DisplayManager {
             issues.push("无法确认会话退出。".to_string());
         }
 
-        self.priority_handle = None;
         if issues.is_empty() {
+            self.priority_handle = None;
             match fs::remove_file(&self.journal) {
                 Ok(()) => self.pending = false,
                 Err(e) => issues.push(redact_sensitive_paths(&e.to_string())),
@@ -1238,5 +1241,35 @@ impl DisplayManager {
                 redact_sensitive_paths(&issues.join(" "))
             ))
         }
+    }
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+    use std::os::windows::fs::OpenOptionsExt;
+    #[test]
+    fn partial_apply_and_delete_failure_keep_recovery_until_success() {
+        let path = std::env::temp_dir().join(format!("pp-{}.journal", random_hex_id(12)));
+        let lock = fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .share_mode(1)
+            .open(&path)
+            .unwrap();
+        let mut dm = DisplayManager::new(Some(path.clone()));
+        // Synthetic post-apply state only. No mode switch or window manipulation.
+        let h = unsafe { windows_sys::Win32::System::Threading::GetCurrentProcess() };
+        dm.pid = std::process::id();
+        dm.created = discovery::get_process_creation_time(h).unwrap();
+        dm.pending = true;
+        dm.change_mode = true;
+        dm.monitor_id = "deliberately-absent-monitor".into();
+        assert!(dm.restore(h).is_some() && dm.pending && path.exists());
+        dm.change_mode = false;
+        assert!(dm.restore(h).is_some() && dm.pending && path.exists());
+        drop(lock);
+        assert!(dm.restore(h).is_none() && !dm.pending && !path.exists());
+        assert!(dm.restore(h).is_none());
     }
 }

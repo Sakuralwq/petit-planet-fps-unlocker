@@ -1,4 +1,4 @@
-# Real-window UIA regression test for UI changes:
+﻿# Real-window UIA regression test for UI changes:
 # 1. HudCard always-visible (no HudExpander), Diagnostics expander preserved, no auto-connect
 # 2. Live 5-language switching on BOTH existing and newly created dynamic MultiInstance rows (after InitLanguage)
 # 3. Forbidden experimental/internal terminology absence across visible UIA tree
@@ -122,6 +122,9 @@ try {
     }
     Write-Host "PASS: Zero forbidden experimental/internal terms in Game page UIA tree (zh-CN)"
 
+    Assert-Cond ($null -eq (Find-Id 'MultiRowTitle1')) 'Game page contains no instance rows'
+    Invoke-Id 'GoToRate'
+    Assert-Cond ($null -ne (Wait-Id 'MultiHeading')) 'Jump to instance management'
     # Verify initial 2 rows in zh-CN (created BEFORE labelsBound == true!)
     Assert-Cond ((Wait-Id 'MultiRowTitle1').Current.Name -match '主实例') "Row 1 title localized (zh-CN)"
     Assert-Cond ((Wait-Id 'MultiRowStatus1').Current.Name -eq (Wait-Id 'MultiRowStatus2').Current.Name) "Row 1 and Row 2 idle FPS status consistent (zh-CN)"
@@ -152,6 +155,10 @@ try {
     Invoke-Id 'NavGame'
     Start-Sleep -Milliseconds 450
 
+    $msEn = (Wait-Id 'MultiStatusText').Current.Name
+    $hsEn = (Wait-Id 'HudStatusText').Current.Name
+    $hkEn = (Wait-Id 'HudHotkeyStatus').Current.Name
+    Invoke-Id 'GoToRate'
     # Verify EXISTING rows 1 & 2 (created in zh-CN before labelsBound) translated cleanly to English
     $t1En = (Wait-Id 'MultiRowTitle1').Current.Name
     $t2En = (Wait-Id 'MultiRowTitle2').Current.Name
@@ -159,14 +166,13 @@ try {
     $a1En = (Wait-Id 'MultiApply1').Current.Name
     $c2En = (Wait-Id 'MultiClose2').Current.Name
     $tg2En = (Wait-Id 'MultiTarget2').Current.Name
-    $msEn = (Wait-Id 'MultiStatusText').Current.Name
-    $hsEn = (Wait-Id 'HudStatusText').Current.Name
-    $hkEn = (Wait-Id 'HudHotkeyStatus').Current.Name
     Assert-Cond (($t1En -match 'Instance 1') -and ($t2En -match 'Instance 2') -and ($lbl1En -eq 'Target FPS') -and ($a1En -match 'Set FPS') -and ($c2En -match 'Close') -and ($tg2En -match 'Instance 2 target FPS')) "Existing rows 1-2 translated to English: $t1En | $lbl1En | $a1En | $c2En | $tg2En"
     Assert-Cond (($msEn -notmatch '[\u4e00-\u9fff]') -and ($hsEn -notmatch '[\u4e00-\u9fff]') -and ($hkEn -notmatch '[\u4e00-\u9fff]')) "No raw Chinese leaked in Multi/HUD status (en)"
 
     # 4. While in English (AFTER InitLanguage!), change MultiCount from 2 -> 4 (index 3) to create BRAND-NEW rows 3 & 4!
+    Invoke-Id 'NavGame'
     Select-ComboIndex 'MultiCount' 3
+    Invoke-Id 'GoToRate'
     Start-Sleep -Milliseconds 400
     $t3En = (Wait-Id 'MultiRowTitle3').Current.Name
     $t4En = (Wait-Id 'MultiRowTitle4').Current.Name
@@ -188,7 +194,7 @@ try {
         Invoke-Id 'NavPrefs'
         Start-Sleep -Milliseconds 300
         Select-ComboIndex 'Language' $le.Idx
-        Invoke-Id 'NavGame'
+        Invoke-Id 'NavRate'
         Start-Sleep -Milliseconds 400
         $rl1 = (Wait-Id 'MultiTargetLabel1').Current.Name
         $rl4 = (Wait-Id 'MultiTargetLabel4').Current.Name
@@ -203,11 +209,12 @@ try {
         }
     }
 
-    # 6. Toggle MultiCount to 10 (scrollable PageGame) and verify HudCard stays accessible, then toggle MultiUnlock OFF
+    Invoke-Id 'NavGame'
     Select-ComboIndex 'MultiCount' 9
-    Start-Sleep -Milliseconds 400
-    Assert-Cond (($null -ne (Wait-Id 'MultiRowTitle10')) -and ($null -ne (Wait-Id 'HudConnect'))) "10-row scrollable PageGame keeps all rows and HudCard intact"
-
+    Invoke-Id 'GoToRate'
+    Assert-Cond ($null -ne (Wait-Id 'MultiRowTitle10')) 'Rate page shows all ten rows'
+    Invoke-Id 'NavGame'
+    Assert-Cond ($null -ne (Wait-Id 'HudConnect')) 'Game page still has HUD'
     Invoke-Id 'MultiUnlock'
     Start-Sleep -Milliseconds 350
     $offText = (Wait-Id 'MultiStatusText').Current.Name

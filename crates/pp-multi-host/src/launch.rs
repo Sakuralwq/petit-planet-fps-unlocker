@@ -1,4 +1,4 @@
-//! Standard-edition-only suspended injection, log gate.
+//! Standard-edition-only launch coordination, per-child completion events.
 //! Never linked into Lite. No release environment-variable overrides are accepted.
 use std::ffi::c_void;
 use std::fs;
@@ -23,7 +23,6 @@ pub const AGENT_DLL_NAME: &str = "PetitPlanetMultiAgent.dll";
 pub const GATE_TIMEOUT: Duration = Duration::from_secs(30);
 const AGENT_LOAD_TIMEOUT: Duration = Duration::from_secs(15);
 const AGENT_ARM_TIMEOUT: Duration = Duration::from_secs(3);
-const MAX_GUARD_LINE_BYTES: usize = 512;
 
 /// Fixed, non-overridable per-process log path shared with the Rust agent.
 pub fn agent_log_path(pid: u32) -> PathBuf {
@@ -97,19 +96,157 @@ fn resolve_agent_in(dir: &Path) -> Result<PathBuf, String> {
     Ok(real)
 }
 
-fn read_agent_log(pid: u32) -> Option<String> {
-    fs::read_to_string(agent_log_path(pid)).ok()
+// Process creation time + PID bind the result to the exact child. A pre-existing
+// object is a conflict, never evidence of success. No file I/O in the wait loop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CleanupOutcome {
+    Ok,
+    Failed,
+    NotUnregistered,
+}
+
+#[derive(Debug)]
+struct Health {
+    armed: OwnedHandle,
+    ready: OwnedHandle,
+    failed: OwnedHandle,
+    cleanup_ok: OwnedHandle,
+    cleanup_failed: OwnedHandle,
+    cleanup_notrun: OwnedHandle,
+}
+impl Health {
+    fn create(pid: u32, process: HANDLE) -> Result<Self, String> {
+        use windows_sys::Win32::System::Threading::CreateEventW;
+        let created = pp_win32::discovery::get_process_creation_time(process)
+            .map_err(|e| format!("无法核实进程创建时间 ({e})"))?;
+        let event = |tag: &str| -> Result<OwnedHandle, String> {
+            let name = to_wide_null(&format!(r"Local\PP.Health.1.{pid}.{created}.{tag}"));
+            let raw = unsafe { CreateEventW(null(), 1, 0, name.as_ptr()) };
+            let err = last_win32_error();
+            let h =
+                OwnedHandle::from_raw(raw).ok_or_else(|| format!("无法创建会话事件 ({err})"))?;
+            if err == 183 {
+                return Err("会话事件冲突，已取消启动。".into());
+            }
+            Ok(h)
+        };
+        Ok(Self {
+            armed: event("armed")?,
+            ready: event("ready")?,
+            failed: event("failed")?,
+            cleanup_ok: event("cleanup-ok")?,
+            cleanup_failed: event("cleanup-failed")?,
+            cleanup_notrun: event("cleanup-notrun")?,
+        })
+    }
+
+    /// Distinguishes three component cleanup outcomes: unregister succeeded, unregister returned
+    /// a negative NTSTATUS, or unregister never ran (registration failure / early return). Only
+    /// the first may be described to the user as confirmed cleanup. Used before termination.
+    fn confirm_cleanup(&self, process: HANDLE, cancel: &dyn Fn() -> bool) -> String {
+        match self.wait_cleanup(process, Duration::from_millis(1200), cancel) {
+            Ok(CleanupOutcome::Ok) => {
+                "；组件已确认注销清理完成，宿主将终止子进程。".to_string()
+            }
+            Ok(CleanupOutcome::Failed) => "；组件报告注销返回失败状态（LdrUnregisterDllNotification < 0），宿主未确认清理安全，将终止子进程。".to_string(),
+            Ok(CleanupOutcome::NotUnregistered) => "；组件未执行注销（注册失败或未注册），宿主未确认清理安全，将终止子进程。".to_string(),
+            Err(e) => format!("；宿主未确认组件注销结果（{e}），将终止子进程。"),
+        }
+    }
+
+    fn wait_cleanup(
+        &self,
+        process: HANDLE,
+        timeout: Duration,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<CleanupOutcome, String> {
+        use windows_sys::Win32::System::Threading::WaitForMultipleObjects;
+        let handles = [
+            process,
+            self.cleanup_ok.raw(),
+            self.cleanup_failed.raw(),
+            self.cleanup_notrun.raw(),
+        ];
+        let start = Instant::now();
+        loop {
+            if cancel() {
+                return Err("已取消启动".into());
+            }
+            let Some(left) = timeout.checked_sub(start.elapsed()) else {
+                return Err("等待清理事件超时".into());
+            };
+            let wait = unsafe {
+                WaitForMultipleObjects(4, handles.as_ptr(), 0, left.as_millis().clamp(1, 50) as u32)
+            };
+            match wait {
+                258 => continue,
+                u32::MAX => {
+                    return Err(format!(
+                        "WaitForMultipleObjects failed ({})",
+                        last_win32_error()
+                    ));
+                }
+                0 => return Err("游戏进程已退出".into()),
+                1 => return Ok(CleanupOutcome::Ok),
+                2 => return Ok(CleanupOutcome::Failed),
+                3 => return Ok(CleanupOutcome::NotUnregistered),
+                _ => return Err("清理事件状态未知".into()),
+            }
+        }
+    }
+
+    fn wait(
+        &self,
+        process: HANDLE,
+        ready: bool,
+        timeout: Duration,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<(), String> {
+        use windows_sys::Win32::System::Threading::WaitForMultipleObjects;
+        let goal = if ready {
+            self.ready.raw()
+        } else {
+            self.armed.raw()
+        };
+        let handles = [process, self.failed.raw(), goal];
+        let start = Instant::now();
+        loop {
+            if cancel() {
+                return Err("已取消启动。".into());
+            }
+            let Some(left) = timeout.checked_sub(start.elapsed()) else {
+                return Err("多开组件初始化超时。".into());
+            };
+            let wait = unsafe {
+                WaitForMultipleObjects(3, handles.as_ptr(), 0, left.as_millis().clamp(1, 80) as u32)
+            };
+            match wait {
+                258 => continue,
+                u32::MAX => return Err(format!("等待失败 ({})", last_win32_error())),
+                2 if !cancel()
+                    && start.elapsed() < timeout
+                    && unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, 0) } == 258 =>
+                {
+                    return Ok(());
+                }
+                0 => return Err("游戏进程提前退出。".into()),
+                _ => return Err("无法确认本次启动状态。".into()),
+            }
+        }
+    }
 }
 
 #[derive(Debug)]
 pub struct MultiLaunchHook {
     dll: PathBuf,
+    health: std::sync::OnceLock<Health>,
 }
 
 impl MultiLaunchHook {
     pub fn new() -> Result<Self, String> {
         Ok(Self {
             dll: resolve_agent_dll()?,
+            health: Default::default(),
         })
     }
 }
@@ -133,7 +270,13 @@ impl LaunchHooks for MultiLaunchHook {
         if cancelled() {
             return Err("已取消多开启动（注入前）。".to_string());
         }
-        inject_agent_suspended(process, pid, &self.dll, cancelled)
+        let health = Health::create(pid, process)?;
+        self.health.set(health).map_err(|_| "会话已使用。")?;
+        inject_agent_suspended(process, &self.dll, cancelled)?;
+        let health = self.health.get().ok_or("会话状态缺失。")?;
+        health
+            .wait(process, false, AGENT_ARM_TIMEOUT, cancelled)
+            .map_err(|e| format!("{e}{}", health.confirm_cleanup(process, cancelled)))
     }
 
     fn after_resume(
@@ -142,7 +285,9 @@ impl LaunchHooks for MultiLaunchHook {
         pid: u32,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<(), String> {
-        match wait_for_guard_isolated(pid, process, GATE_TIMEOUT, cancelled) {
+        let health = self.health.get().ok_or("会话状态缺失。")?;
+        let result = health.wait(process, true, GATE_TIMEOUT, cancelled);
+        match result {
             Ok(()) => {
                 logger::log_info(
                     "MultiInstance",
@@ -152,14 +297,16 @@ impl LaunchHooks for MultiLaunchHook {
                 );
                 Ok(())
             }
-            Err(message) => Err(message),
+            Err(message) => Err(format!(
+                "{message}{}",
+                health.confirm_cleanup(process, cancelled)
+            )),
         }
     }
 }
 
 fn inject_agent_suspended(
     process: HANDLE,
-    pid: u32,
     dll: &Path,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(), String> {
@@ -255,77 +402,72 @@ fn inject_agent_suspended(
                 .to_string(),
         );
     }
-    let marker = format!("notify-register pid={pid}");
-    let arm_started = Instant::now();
-    loop {
-        if cancelled() {
-            return Err("已取消多开启动（等待代理初始化）。".to_string());
-        }
-        if let Some(text) = read_agent_log(pid)
-            && text.contains(&marker)
-        {
-            return Ok(());
-        }
-        if arm_started.elapsed() > AGENT_ARM_TIMEOUT {
-            return Err(format!(
-                "多开代理已加载但未在 {} 秒内完成初始化（缺少日志标记 {marker}）。已取消启动。",
-                AGENT_ARM_TIMEOUT.as_secs()
-            ));
-        }
-        std::thread::sleep(Duration::from_millis(15));
-    }
-}
-
-/// Success gate for one exact PID. Any ERROR line, cancellation, timeout or premature exit fails.
-fn wait_for_guard_isolated(
-    pid: u32,
-    process: HANDLE,
-    timeout: Duration,
-    cancelled: &dyn Fn() -> bool,
-) -> Result<(), String> {
-    let started = Instant::now();
-    let pid_marker = format!("guard-event isolated pid={pid} ");
-    let err_marker = format!("ERROR pid={pid} ");
-    loop {
-        if cancelled() {
-            return Err("已取消多开启动（等待 guard-event isolated 门控）。".to_string());
-        }
-        if let Some(text) = read_agent_log(pid) {
-            for line in text.lines().take(64) {
-                if line.len() > MAX_GUARD_LINE_BYTES {
-                    continue;
-                }
-                if line.starts_with(&err_marker) {
-                    return Err(format!("多开代理报告失败：{line}"));
-                }
-                if line.starts_with(&pid_marker)
-                    && line.contains("requested_present=true")
-                    && line.contains("err=0")
-                    && !line.contains("private_handle=0x0")
-                {
-                    return Ok(());
-                }
-            }
-        }
-        // SAFETY: Zero-timeout liveness check on the pinned game process handle.
-        if unsafe { WaitForSingleObject(process, 0) } == WAIT_OBJECT_0 {
-            return Err(
-                "多开代理门控失败：游戏进程在确认 guard-event isolated 之前已退出。".to_string(),
-            );
-        }
-        if started.elapsed() > timeout {
-            return Err(format!(
-                "多开代理门控超时：{} 秒内未确认 guard-event isolated（PID {pid}）。关闭结果以本批次结算为准。",
-                timeout.as_secs()
-            ));
-        }
-        std::thread::sleep(Duration::from_millis(40));
-    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Health event names are bound to the real current PID/creation time, so tests that create
+    // them must not overlap each other in the parallel test harness.
+    static HEALTH_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn health_is_per_session_failures_override_success() {
+        let _guard = HEALTH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, SetEvent,
+        };
+        let pid = std::process::id();
+        let handle = OwnedHandle::from_raw(unsafe {
+            OpenProcess(
+                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+                0,
+                pid,
+            )
+        })
+        .unwrap();
+        let p = handle.raw();
+        let h = Health::create(pid, p).unwrap();
+        assert!(Health::create(pid, p).is_err());
+        let timeout = Duration::from_millis(20);
+        assert!(h.wait(p, true, timeout, &|| false).is_err());
+        unsafe {
+            SetEvent(h.armed.raw());
+            SetEvent(h.ready.raw());
+        }
+        h.wait(p, false, timeout, &|| false).unwrap();
+        assert!(h.wait(p, true, timeout, &|| false).is_ok());
+        assert!(h.wait(p, true, timeout, &|| true).is_err());
+        unsafe {
+            SetEvent(h.failed.raw());
+        }
+        assert!(h.wait(p, true, timeout, &|| false).is_err());
+        drop(h);
+        let h = Health::create(pid, p).unwrap();
+        assert!(h.wait(p, true, timeout, &|| false).is_err());
+        assert!(
+            h.wait_cleanup(p, Duration::from_millis(20), &|| false)
+                .is_err()
+        );
+        unsafe { SetEvent(h.cleanup_failed.raw()) };
+        assert_eq!(
+            h.wait_cleanup(p, Duration::from_millis(100), &|| false),
+            Ok(CleanupOutcome::Failed)
+        );
+        let msg = h.confirm_cleanup(p, &|| false);
+        assert!(msg.contains("失败状态"), "{msg}");
+        drop(h);
+        let h = Health::create(pid, p).unwrap();
+        unsafe { SetEvent(h.cleanup_ok.raw()) };
+        assert_eq!(
+            h.wait_cleanup(p, Duration::from_millis(100), &|| false),
+            Ok(CleanupOutcome::Ok)
+        );
+        let msg = h.confirm_cleanup(p, &|| false);
+        assert!(msg.contains("已确认注销清理完成"), "{msg}");
+    }
 
     #[test]
     fn default_log_path_is_fixed_per_pid_and_ignores_legacy_overrides() {
@@ -372,8 +514,56 @@ mod tests {
     fn multi_hook_never_claims_shared_display_ownership() {
         let hook = MultiLaunchHook {
             dll: PathBuf::from("unused-for-policy-check"),
+            health: Default::default(),
         };
         assert!(hook.allow_existing_instance());
         assert!(!hook.allow_display_changes());
+    }
+
+    #[test]
+    fn v5_f8_host_cleanup_wording_matches_three_component_states() {
+        let _guard = HEALTH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, SetEvent,
+        };
+        let pid = std::process::id();
+        let handle = OwnedHandle::from_raw(unsafe {
+            OpenProcess(
+                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+                0,
+                pid,
+            )
+        })
+        .unwrap();
+        let p = handle.raw();
+        let h = Health::create(pid, p).unwrap();
+        // Never unregistered / registration failed: distinct event, never reported as confirmed.
+        unsafe { SetEvent(h.cleanup_notrun.raw()) };
+        assert_eq!(
+            h.wait_cleanup(p, Duration::from_millis(100), &|| false),
+            Ok(CleanupOutcome::NotUnregistered)
+        );
+        let msg = h.confirm_cleanup(p, &|| false);
+        assert!(msg.contains("未执行注销"), "{msg}");
+        assert!(!msg.contains("已确认注销清理完成"), "{msg}");
+        drop(h);
+        let h = Health::create(pid, p).unwrap();
+        unsafe { SetEvent(h.cleanup_failed.raw()) };
+        assert_eq!(
+            h.wait_cleanup(p, Duration::from_millis(100), &|| false),
+            Ok(CleanupOutcome::Failed)
+        );
+        let msg = h.confirm_cleanup(p, &|| false);
+        assert!(msg.contains("注销返回失败状态"), "{msg}");
+        assert!(!msg.contains("已确认注销清理完成"), "{msg}");
+        drop(h);
+        let h = Health::create(pid, p).unwrap();
+        unsafe { SetEvent(h.cleanup_ok.raw()) };
+        assert_eq!(
+            h.wait_cleanup(p, Duration::from_millis(100), &|| false),
+            Ok(CleanupOutcome::Ok)
+        );
+        let msg = h.confirm_cleanup(p, &|| false);
+        assert!(msg.contains("已确认注销清理完成"), "{msg}");
     }
 }

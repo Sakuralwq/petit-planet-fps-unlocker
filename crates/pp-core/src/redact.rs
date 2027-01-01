@@ -295,6 +295,10 @@ const SAFE_CATEGORIES: &[&str] = &[
     "Startup",
     "HUD",
     "SessionDraft",
+    "Agent",
+    "Lifetime",
+    "MultiInstance",
+    "Session",
     "Test",
     "General",
 ];
@@ -308,6 +312,115 @@ const SAFE_PHRASES: &[&str] = &[
 ];
 
 const SAFE_LITERALS: &[&str] = &[
+    "stage=Admission",
+    "stage=Startup/EXE",
+    "stage=Startup/DLL",
+    "stage=Cleanup",
+    "error=未知",
+    "class=Transient",
+    "class=IdentityFailed",
+    "class=Found",
+    "class=Incomplete",
+    "class=Exited",
+    "class=Cancelled",
+    "class=Timeout",
+    "class=Unknown",
+    "process=Unknown",
+    "process=Unverified",
+    "result=Revalidate",
+    "result=Summary",
+    "source=Own",
+    "source=Observed",
+    "source=Unknown",
+    "visibility=Visible",
+    "visibility=NotVisible",
+    "visibility=Unknown",
+    "retryAllowed=Yes",
+    "retryAllowed=No",
+    "display=Pending",
+    "display=Clear",
+    "restore=Verified",
+    "restore=Failed",
+    "restore=None",
+    "api=Startup/EXE",
+    "api=Startup/DLL",
+    "api=VirtualQueryEx/Header",
+    "api=VirtualQueryEx/Code",
+    "api=ReadProcessMemory/Header",
+    "api=ReadProcessMemory/Code",
+    "api=ReadProcessMemory/Data",
+    "api=Runtime/Images",
+    "api=Startup/Images",
+    "api=WaitForMultipleObjects",
+    "api=PID/CreationTime",
+    "api=Attach/Images",
+    "api=WaitForUnityModule",
+    "api=CreateToolhelp32Snapshot/Processes",
+    "api=Process32FirstW",
+    "api=ProcessIdToSessionId",
+    "api=Process32NextW",
+    "api=NtQueryObject",
+    "api=OpenProcess/QueryLimited",
+    "api=OpenProcess/VmRead",
+    "api=OpenProcess/VmWrite",
+    "api=Agent/Apply",
+    "api=Agent/Heartbeat",
+    "api=Agent/StopRestore",
+    "stage=Probe",
+    "stage=Agent",
+    "result=Probe",
+    "result=Timeout",
+    "result=Active",
+    "result=Restored",
+    "result=Retry",
+    "result=Fallback",
+    "event=Baseline",
+    "event=Denied",
+    "event=OldHandle",
+    "event=NewHandle",
+    "event=Env",
+    "event=Verdict",
+    "verdict=EnumerationOnly",
+    "verdict=ExternalBlocked",
+    "verdict=Partial",
+    "verdict=Inconclusive",
+    "edition=Standard",
+    "edition=Lite",
+    "admin=Yes",
+    "admin=No",
+    "hud=On",
+    "hud=Off",
+    "multi=On",
+    "multi=Off",
+    "api=Target/Range",
+    "api=Target/Value",
+    "api=Target/Readback",
+    "api=Target/Limit",
+    "api=QueryFullProcessImageNameW",
+    "api=GetMappedFileNameW",
+    "api=VirtualQueryEx",
+    "api=GetProcessId",
+    "api=OpenProcess",
+    "api=Clone/DLL",
+    "api=Clone/EXE",
+    "api=Code/Full",
+    "api=Code/Window",
+    "api=EnumProcessModulesEx/Main",
+    "api=EnumProcessModulesEx/MainSize",
+    "api=FinalName/DLL",
+    "api=FinalName/EXE",
+    "api=FinalVol/DLL",
+    "api=GetMappedFileNameW/Path",
+    "api=GetModuleInformation/Image",
+    "api=Image/BaseChanged",
+    "api=PE/Headers",
+    "api=PE/ImageBase",
+    "api=QueryFullProcessImageNameW/Path",
+    "api=ReadProcessMemory/Instruction",
+    "api=ReadProcessMemory/Short",
+    "api=Target/Instruction",
+    "api=VirtualQueryEx/Data",
+    "api=VirtualQueryEx/Instruction",
     "stage=Runtime",
     "stage=Startup",
     "stage=BeforeWrite",
@@ -425,6 +538,28 @@ fn known_log_field(token: &str) -> bool {
     }
     if let Some(v) = s.strip_prefix("retries=") {
         return unsigned_digits(v, 3);
+    }
+    if let Some((name, v)) = s.split_once('=') {
+        match name {
+            "session" | "queries" | "polls" | "queryUs" | "ageMs" | "lastOkMs" | "firstFailMs"
+            | "gapMs" | "verifiedMs" | "probeMs" | "probeUs" => {
+                return (v == "Unknown"
+                    && matches!(
+                        name,
+                        "ageMs" | "lastOkMs" | "firstFailMs" | "gapMs" | "verifiedMs"
+                    ))
+                    || unsigned_digits(v, 12);
+            }
+            "cap" | "target" => {
+                return v == "Unknown"
+                    || (unsigned_digits(v, 4)
+                        && v.parse::<u16>().is_ok_and(|x| (1..=1000).contains(&x)));
+            }
+            _ => {}
+        }
+    }
+    if let Some(v) = s.strip_prefix("granted=0x") {
+        return hex_digits(v, 1, 16);
     }
     if let Some(v) = s.strip_prefix("ms=") {
         return unsigned_digits(v, 10);

@@ -17,7 +17,7 @@ namespace PetitPlanetFpsUnlocker
 {
     internal static class ProductInfo
     {
-        internal const string Version = "1.1.0";
+        internal const string Version = "1.1.1";
         internal const string Display = Version;
         internal const string Name = "PetitPlanetFpsUnlocker";
         internal const string Title = Name + " · " + Version;

@@ -63,6 +63,77 @@ pub const PP_CFG_STR_LAUNCH_ARGS: u32 = 1;
 pub const PP_CFG_STR_MONITOR_ID: u32 = 2;
 pub const PP_CFG_STR_MAIN_LANGUAGE: u32 = 3;
 pub const PP_CFG_STR_LITE_LANGUAGE: u32 = 4;
+fn preset(extra: &str, id: u32) -> &str {
+    let key = format!("InstanceFps{}", id - 99);
+    extra
+        .lines()
+        .rev()
+        .filter_map(|s| s.split_once('='))
+        .find(|(k, _)| k.trim().eq_ignore_ascii_case(&key))
+        .map(|(_, v)| v.trim())
+        .filter(|v| {
+            v.bytes().all(|c| c.is_ascii_digit())
+                && v.parse::<i32>().is_ok_and(AppConfig::is_valid_fps)
+        })
+        .unwrap_or("")
+}
+fn set_preset(extra: &mut String, id: u32, value: &str) {
+    let key = format!("InstanceFps{}", id - 99);
+    let mut updated = String::new();
+    for s in extra.lines() {
+        if !s
+            .split_once('=')
+            .is_some_and(|(k, _)| k.trim().eq_ignore_ascii_case(&key))
+        {
+            updated.push_str(s);
+            updated.push_str("\r\n");
+        }
+    }
+    if !value.is_empty() {
+        updated.push_str(&format!("{key}={value}\r\n"));
+    }
+    *extra = updated;
+}
+#[test]
+fn v2_requested_component_identity() {
+    let exe = std::env::current_exe().unwrap();
+    let name = exe.file_name().unwrap().to_str().unwrap();
+    let digest = pp_win32::crypto::sha256_file_hex_upper(&exe).unwrap();
+    let alternate = exe.with_file_name(name.to_ascii_uppercase());
+    let check = |s: &std::path::Path| {
+        check_component(name, Some(&digest), Some(s.to_str().unwrap())).is_some()
+    };
+    assert!(check(&alternate) && check(&exe.canonicalize().unwrap()));
+    let dir = exe
+        .parent()
+        .unwrap()
+        .join(format!("fixture-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let foreign = dir.join(name);
+    std::fs::copy(&exe, &foreign).unwrap();
+    assert!(!check(&foreign));
+    std::fs::remove_file(&foreign).unwrap();
+    std::fs::hard_link(&exe, &foreign).unwrap();
+    assert!(!check(&foreign));
+    std::fs::remove_file(foreign).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+}
+#[test]
+fn independent_presets_survive_lite() {
+    let (mut c, _, _) = AppConfig::parse_ini(
+        "TargetFps=240\nInstanceFps1=240\nINSTANCEFPS1=\nInstanceFps2=120\nInstanceFps3=20\nInstanceFps10=1001\nFuture=abc",
+    );
+    assert_eq!(preset(&c.extra, 100), "");
+    assert_eq!(preset(&c.extra, 109), "");
+    set_preset(&mut c.extra, 109, "240");
+    c.target_fps = 360;
+    let (d, _, _) = AppConfig::parse_ini(&c.serialize_to_ini());
+    assert_eq!(
+        [100, 101, 102, 109].map(|i| preset(&d.extra, i)),
+        ["", "120", "20", "240"]
+    );
+    assert!(d.extra.contains("Future=abc"));
+}
 
 pub const PP_CFG_FLAG_CUSTOM_MODE: u32 = 1 << 0;
 pub const PP_CFG_FLAG_CHANGE_DESKTOP: u32 = 1 << 1;
@@ -74,6 +145,9 @@ pub const PP_CFG_FLAG_MIN_TO_TRAY: u32 = 1 << 6;
 /// Opt-in multi-account launch: each launched client is created suspended, injected with
 /// `PetitPlanetMultiAgent.dll`, gated on `guard-event isolated`, then monitored independently.
 pub const PP_CFG_FLAG_UNLOCK_MULTI_INSTANCE: u32 = 1 << 7;
+/// Opt-out bit: when clear, the built-in in-process FPS agent is enabled by default.
+/// Uses the existing flags field so C ABI v2 and PP_CONFIG_FIELDS_V2_SIZE remain unchanged.
+pub const PP_CFG_FLAG_FPS_AGENT_DISABLED: u32 = 1 << 8;
 
 pub struct PpGateHandle(SingleInstanceGate);
 pub struct PpConfigHandle {
@@ -793,6 +867,9 @@ pub unsafe extern "C" fn pp_config_get_fields(
         if handle.multi.unlock {
             flags |= PP_CFG_FLAG_UNLOCK_MULTI_INSTANCE;
         }
+        if !c.fps_agent {
+            flags |= PP_CFG_FLAG_FPS_AGENT_DISABLED;
+        }
         f.flags = flags;
         f.multi_instance_count = handle.multi.count;
         PP_OK
@@ -833,6 +910,7 @@ pub unsafe extern "C" fn pp_config_set_fields(
         c.auto_attach = (f.flags & PP_CFG_FLAG_AUTO_ATTACH) != 0;
         c.minimize_on_launch = (f.flags & PP_CFG_FLAG_MIN_ON_LAUNCH) != 0;
         c.minimize_to_tray_on_close = (f.flags & PP_CFG_FLAG_MIN_TO_TRAY) != 0;
+        c.fps_agent = (f.flags & PP_CFG_FLAG_FPS_AGENT_DISABLED) == 0;
         let multi = MultiSettings {
             unlock: f.flags & PP_CFG_FLAG_UNLOCK_MULTI_INSTANCE != 0,
             count: MultiSettings::clamp_count(f.multi_instance_count),
@@ -859,6 +937,11 @@ pub unsafe extern "C" fn pp_config_get_string(
         }
         let c = &unsafe { &*cfg }.inner;
         let s = match field_id {
+            100..=109 => {
+                return unsafe {
+                    write_utf8_buf(preset(&c.extra, field_id), out_buf, cap, out_len)
+                };
+            }
             PP_CFG_STR_GAME_PATH => &c.game_path,
             PP_CFG_STR_LAUNCH_ARGS => &c.launch_args,
             PP_CFG_STR_MONITOR_ID => &c.monitor_id,
@@ -883,6 +966,15 @@ pub unsafe extern "C" fn pp_config_set_string(
         let val = unsafe { read_cstr(val_utf8) }.unwrap_or("");
         let c = &mut unsafe { &mut *cfg }.inner;
         match field_id {
+            100..=109 => {
+                if !val.is_empty()
+                    && (!val.bytes().all(|b| b.is_ascii_digit())
+                        || !val.parse::<i32>().is_ok_and(AppConfig::is_valid_fps))
+                {
+                    return PP_ERR_INVALID_ARG;
+                }
+                set_preset(&mut c.extra, field_id, val);
+            }
             PP_CFG_STR_GAME_PATH => c.game_path = val.to_string(),
             PP_CFG_STR_LAUNCH_ARGS => c.launch_args = val.to_string(),
             PP_CFG_STR_MONITOR_ID => c.monitor_id = val.to_string(),
@@ -1227,6 +1319,38 @@ pub unsafe extern "C" fn pp_display_recover(
     })
 }
 
+// Only read the caller-initialized size fields. Other bytes may be uninitialized.
+unsafe fn check_monitor_array(items: *const PpMonitorInfo, n: usize) -> PpStatus {
+    if !(items as usize).is_multiple_of(std::mem::align_of::<PpMonitorInfo>()) {
+        return PP_ERR_INVALID_ARG;
+    }
+    for i in 0..n {
+        if unsafe { items.add(i).cast::<u32>().read() }
+            != std::mem::size_of::<PpMonitorInfo>() as u32
+        {
+            return PP_ERR_STRUCT_SIZE;
+        }
+    }
+    PP_OK
+}
+
+#[test]
+fn monitor_later_size_error_preserves_first_entry() {
+    let mut records: [PpMonitorInfo; 2] = unsafe { std::mem::zeroed() };
+    records[0].primary = 77;
+    let size = std::mem::size_of::<PpMonitorInfo>() as u32;
+    for (a, b, want) in [
+        (0, size, PP_ERR_STRUCT_SIZE),
+        (size, size - 1, PP_ERR_STRUCT_SIZE),
+        (size, size, PP_OK),
+    ] {
+        records[0].struct_size = a;
+        records[1].struct_size = b;
+        assert_eq!(unsafe { check_monitor_array(records.as_ptr(), 2) }, want);
+        assert_eq!(records[0].primary, 77);
+    }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pp_display_list_monitors(
     out_items: *mut PpMonitorInfo,
@@ -1247,12 +1371,15 @@ pub unsafe extern "C" fn pp_display_list_monitors(
             };
         }
         let expected_size = std::mem::size_of::<PpMonitorInfo>() as u32;
-        let first_size = unsafe { out_items.cast::<u32>().read_unaligned() };
-        if first_size != 0 && first_size != expected_size {
-            return PP_ERR_STRUCT_SIZE;
+        let n = list.len().min(max_items as usize);
+        let validation = unsafe { check_monitor_array(out_items, n) };
+        if validation != PP_OK {
+            return validation;
         }
-        let slice = unsafe { std::slice::from_raw_parts_mut(out_items, max_items as usize) };
-        let n = list.len().min(slice.len());
+        if n < list.len() {
+            return PP_ERR_BUFFER_TOO_SMALL;
+        }
+        let slice = unsafe { std::slice::from_raw_parts_mut(out_items, n) };
         for (dst, src) in slice[..n].iter_mut().zip(list.iter()) {
             dst.struct_size = expected_size;
             dst.primary = u32::from(src.screen.primary);
@@ -1553,6 +1680,34 @@ pub unsafe extern "C" fn pp_engine_set_target_fps(
     })
 }
 
+/// Additive ABI v2 helper: edition=1 selects Lite (embedded agent), 0 selects Standard (sibling
+/// validated DLL). hud/multi flags are probe-only environment fields.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pp_engine_set_runtime_context(
+    engine: *mut PpEngineHandle,
+    edition: u32,
+    hud_enabled: u32,
+    multi_enabled: u32,
+) -> PpStatus {
+    guard(|| {
+        if engine.is_null() {
+            return PP_ERR_NULL_PTR;
+        }
+        let (name, embedded) = if edition == 1 {
+            ("Lite", true)
+        } else {
+            ("Standard", false)
+        };
+        unsafe { &*engine }.engine.set_runtime_context(
+            name,
+            embedded,
+            hud_enabled != 0,
+            multi_enabled != 0,
+        );
+        PP_OK
+    })
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pp_engine_get_snapshot(
     engine: *const PpEngineHandle,
@@ -1674,6 +1829,26 @@ pub unsafe extern "C" fn pp_engine_start_launch(
         };
         // Standard-only host preflight: missing/invalid/untrusted sibling agent is rejected
         // before any process is created. Lite never links this path.
+        let _bound = if multi.unlock {
+            let Some(f) = check_component(
+                "PetitPlanetMultiAgent.dll",
+                option_env!("PP_BOUND_MULTI"),
+                None,
+            ) else {
+                let _ = unsafe {
+                    write_utf8_buf(
+                        "无法加载多开组件，请检查安装文件是否完整。",
+                        err_buf,
+                        err_cap,
+                        err_len,
+                    )
+                };
+                return PP_ERR_FAILED;
+            };
+            Some(f)
+        } else {
+            None
+        };
         let hook = if multi.unlock {
             match MultiLaunchHook::new() {
                 Ok(h) => Some(h),
@@ -1841,6 +2016,39 @@ pub unsafe extern "C" fn pp_engine_check_tracked_exited(
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn pp_engine_end_failed_generation(
+    engine: *mut PpEngineHandle,
+    generation: u64,
+    out_ended: *mut u32,
+    key_buf: *mut c_char,
+    key_cap: u32,
+    key_len: *mut u32,
+) -> PpStatus {
+    guard(|| {
+        if engine.is_null() || out_ended.is_null() {
+            return PP_ERR_NULL_PTR;
+        }
+        let result = unsafe { &*engine }
+            .engine
+            .end_failed_management_for_generation(generation);
+        match result {
+            Some(key) => {
+                unsafe { *out_ended = 1 };
+                let _ = unsafe {
+                    write_utf8_buf(key.as_deref().unwrap_or(""), key_buf, key_cap, key_len)
+                };
+                PP_OK
+            }
+            None => {
+                unsafe { *out_ended = 0 };
+                let _ = unsafe { write_utf8_buf("", key_buf, key_cap, key_len) };
+                PP_OK
+            }
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pp_engine_end_failed(
     engine: *mut PpEngineHandle,
     key_buf: *mut c_char,
@@ -1860,6 +2068,32 @@ pub unsafe extern "C" fn pp_engine_end_failed(
             }
             None => PP_ERR_INVALID_STATE,
         }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pp_engine_stop_monitoring_generation(
+    engine: *mut PpEngineHandle,
+    generation: u64,
+    out_matched: *mut u32,
+    out_stopped: *mut u32,
+    rec_buf: *mut c_char,
+    rec_cap: u32,
+    rec_len: *mut u32,
+) -> PpStatus {
+    guard(|| {
+        if engine.is_null() || out_matched.is_null() || out_stopped.is_null() {
+            return PP_ERR_NULL_PTR;
+        }
+        let (matched, stopped, rec) = unsafe { &*engine }
+            .engine
+            .stop_monitoring_generation(generation);
+        unsafe {
+            *out_matched = u32::from(matched);
+            *out_stopped = u32::from(stopped);
+        }
+        let _ = unsafe { write_utf8_buf(rec.as_deref().unwrap_or(""), rec_buf, rec_cap, rec_len) };
+        PP_OK
     })
 }
 
@@ -1899,6 +2133,108 @@ pub unsafe extern "C" fn pp_engine_close_game(
     })
 }
 
+/// Pin the sibling file with read-only sharing. Digests are embedded at release build time.
+fn check_component(
+    name: &str,
+    expected: Option<&str>,
+    requested: Option<&str>,
+) -> Option<std::fs::File> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    let exe = std::env::current_exe().ok()?;
+    let path = exe.parent()?.join(name);
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .custom_flags(0x00200000)
+        .open(&path)
+        .ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file()
+        || meta.file_attributes() & 0x400 != 0
+        || !(4096..=4194304).contains(&meta.len())
+    {
+        return None;
+    }
+    let id = pp_win32::launch_files::file_id(&file).ok()?;
+    if let Some(s) = requested {
+        let supplied = std::path::Path::new(s);
+        if !supplied.is_absolute()
+            || !supplied.file_name()?.to_str()?.eq_ignore_ascii_case(name)
+            || supplied
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
+            || supplied.parent()?.canonicalize().ok()? != path.parent()?.canonicalize().ok()?
+        {
+            return None;
+        }
+        let checked = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .custom_flags(0x00200000)
+            .open(supplied)
+            .ok()?;
+        if checked.metadata().ok()?.file_attributes() & 0x400 != 0
+            || pp_win32::launch_files::file_id(&checked).ok()? != id
+        {
+            return None;
+        }
+    }
+    if pp_win32::crypto::sha256_open_file_hex_upper(&mut file).ok()? != expected? {
+        return None;
+    }
+    Some(file)
+}
+
+/// Offline check for the two optional sibling components. Does not load them.
+#[unsafe(no_mangle)]
+pub extern "C" fn pp_component_verify(kind: u32) -> PpStatus {
+    guard(|| {
+        let ok = match kind {
+            1 => check_component(
+                "PetitPlanetMultiAgent.dll",
+                option_env!("PP_BOUND_MULTI"),
+                None,
+            )
+            .is_some(),
+            2 => check_component("PetitPlanetHudAgent.dll", option_env!("PP_BOUND_HUD"), None)
+                .is_some(),
+            3 => pp_win32::fps_agent::prepare(false).is_ok(),
+            _ => return PP_ERR_INVALID_ARG,
+        };
+        if ok { PP_OK } else { PP_ERR_FAILED }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pp_engine_decline_force(
+    engine: *mut PpEngineHandle,
+    generation: u64,
+) -> PpStatus {
+    guard(|| {
+        if engine.is_null() {
+            return PP_ERR_NULL_PTR;
+        }
+        unsafe { &*engine }.engine.decline_force(generation);
+        PP_OK
+    })
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pp_engine_restoration(
+    engine: *mut PpEngineHandle,
+    generation: u64,
+    outcome: *mut u32,
+) -> PpStatus {
+    guard(|| {
+        if engine.is_null() || outcome.is_null() {
+            return PP_ERR_NULL_PTR;
+        }
+        unsafe {
+            *outcome = (&*engine).engine.restoration(generation);
+        }
+        PP_OK
+    })
+}
+
 /// Generation-bound close, additive to ABI v2. No descendant traversal.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pp_engine_close_session(
@@ -1912,6 +2248,21 @@ pub unsafe extern "C" fn pp_engine_close_session(
         }
         let result = unsafe { &*engine }.engine.close_game_checked(generation);
         unsafe { *out_result = result as u32 };
+        PP_OK
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pp_engine_force_confirmed(
+    engine: *mut PpEngineHandle,
+    generation: u64,
+    out_result: *mut u32,
+) -> PpStatus {
+    guard(|| {
+        if engine.is_null() || out_result.is_null() {
+            return PP_ERR_NULL_PTR;
+        }
+        unsafe { *out_result = (&*engine).engine.force_close_confirmed(generation) as u32 };
         PP_OK
     })
 }
@@ -2184,6 +2535,19 @@ pub unsafe extern "C" fn pp_hud_manager_connect_or_sync(
         let key = unsafe { read_cstr(game_key_utf8) }.unwrap_or("");
         let dll = unsafe { read_cstr(dll_path_utf8) }.unwrap_or("");
         let cancel_fn = || is_cancel_flag_set(cancel_flag);
+        let _bound = if allow_inject != 0 {
+            let Some(f) = check_component(
+                "PetitPlanetHudAgent.dll",
+                option_env!("PP_BOUND_HUD"),
+                Some(dll),
+            ) else {
+                logger::log_error("HUD", "HUD integrity check failed", 0);
+                return PP_ERR_FAILED;
+            };
+            Some(f)
+        } else {
+            None
+        };
         let ok = unsafe { &*mgr }.0.connect_or_sync(
             key,
             dll,
@@ -2471,5 +2835,21 @@ mod tests {
         assert!(unsafe { &*snap }.inner.extra.contains("FutureKey=Keep\r\n"));
         unsafe { pp_config_free(snap) };
         unsafe { pp_config_free(handle) };
+    }
+}
+
+#[test]
+fn v2_all_presets_roundtrip() {
+    for i in 100..110 {
+        let mut extra = String::from("Future=200\r\n");
+        for n in 1..=1000 {
+            let v = n.to_string();
+            set_preset(&mut extra, i, &v);
+            let (cfg, _, _) = AppConfig::parse_ini(&extra);
+            assert_eq!(preset(&cfg.extra, i), v);
+            assert_eq!(preset(&cfg.extra, 100 + (i - 99) % 10), "");
+            set_preset(&mut extra, i, "");
+            assert_eq!(extra, "Future=200\r\n");
+        }
     }
 }

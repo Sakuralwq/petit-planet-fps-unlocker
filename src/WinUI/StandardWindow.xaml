@@ -142,6 +142,15 @@
                             <TextBlock Text="启用后才应用后台上限。下次启动或接管时生效；失去焦点不代表游戏不可见，重新可见时恢复目标值。" Style="{StaticResource Subtle}"/>
                         </StackPanel>
                     </Border>
+                    <Border x:Name="MultiManagement" Style="{StaticResource Surface}" Padding="16,12" Visibility="Collapsed">
+                        <StackPanel Spacing="10">
+                            <TextBlock x:Name="MultiHeading" Text="多开实例管理" Style="{StaticResource Heading}" AutomationProperties.AutomationId="MultiHeading"/>
+                            <TextBlock Text="按序号保存，减少数量后仍会保留。全部恢复会重置实例 1–10。" TextWrapping="Wrap" Style="{StaticResource Subtle}"/>
+                            <Button x:Name="ResetInstances" Content="全部恢复为全局设置" AutomationProperties.AutomationId="ResetInstances"/>
+                            <Button x:Name="StopInstances" Content="停止管理并保留游戏" AutomationProperties.AutomationId="StopInstances"/>
+                            <StackPanel x:Name="MultiRowsPanel" Spacing="12" AutomationProperties.AutomationId="MultiRowsPanel"/>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
                 <StackPanel x:Name="PageGame" Spacing="12" Padding="20,12,20,18">
                     <Border Style="{StaticResource Surface}" Padding="16,12">
@@ -177,8 +186,7 @@
                                 <ComboBox x:Name="MultiCount" MinWidth="112" AutomationProperties.Name="每次启动数量" AutomationProperties.AutomationId="MultiCount"/>
                             </StackPanel>
                             <TextBlock x:Name="MultiStatusText" AutomationProperties.AutomationId="MultiStatusText" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap"/>
-                            <StackPanel x:Name="MultiRowsPanel" Spacing="6" AutomationProperties.AutomationId="MultiRowsPanel"/>
-                            <TextBlock Text="同一账号重复登录会被强制下线。使用第三方组件可能带来账号风险。" Style="{StaticResource Subtle}" TextWrapping="Wrap"/>
+                            <Button x:Name="GoToRate" AutomationProperties.AutomationId="GoToRate" Content="前往帧率控制" Visibility="Collapsed"/>
                         </StackPanel>
                     </Border>
                     <Border x:Name="HudCard" Style="{StaticResource Surface}" Padding="16,12" AutomationProperties.AutomationId="HudCard">
@@ -204,7 +212,6 @@
                             </Grid>
                             <TextBlock x:Name="HudHotkeyStatus" AutomationProperties.AutomationId="HudHotkeyStatus"
                                 AutomationProperties.LiveSetting="Polite" Style="{StaticResource Subtle}" TextWrapping="Wrap"/>
-                            <TextBlock Text="启用时会加载第三方组件，可能带来账号风险。" Style="{StaticResource Subtle}" TextWrapping="Wrap"/>
                         </StackPanel>
                     </Border>
                 </StackPanel>
@@ -250,6 +257,10 @@
                     <TextBlock x:Name="AutomationError" TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.AutomationId="AutomationError" AutomationProperties.LiveSetting="Polite" Foreground="{ThemeResource SystemFillColorCriticalBrush}"/>
                     <TextBlock Text="退出行为" Style="{StaticResource Heading}" Margin="0,8,0,0"/>
                     <CheckBox x:Name="AutoClose" Content="游戏退出并完成恢复后关闭工具" AutomationProperties.AutomationId="AutoClose"/>
+                    <TextBlock Text="帧率维持（内置代理）" Style="{StaticResource Heading}" Margin="0,8,0,0"/>
+                    <CheckBox x:Name="FpsAgent" Content="启用内置帧率代理（默认开启）" AutomationProperties.AutomationId="FpsAgent"/>
+                    <TextBlock TextWrapping="Wrap" Style="{StaticResource Subtle}" AutomationProperties.AutomationId="FpsAgentRisk"
+                        Text="默认开启。启动时向游戏进程注入最小代理并在进程内维持帧率，模块不会隐藏；关闭后改用外部监控，若访问被拒将安全停止调帧。注入会修改游戏进程，存在账号风险，请自行评估。"/>
                 </StackPanel>
                 <StackPanel x:Name="PageLogs" Spacing="12" Padding="20,12,20,18">
                     <Expander x:Name="Details" Header="诊断与配置" AutomationProperties.AutomationId="Diagnostics" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">

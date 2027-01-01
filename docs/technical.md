@@ -22,6 +22,8 @@
 
 界面异步预览扫描结果。启动时重新检查已验签的 DLL，核对 PE32+ x64 结构、匹配唯一性、`.data` 文件边界和初始值 `-1`。运行期间核对进程创建时间、等待状态和模块 `SizeOfImage`。无法确认身份或边界时停止写入。参见[监控中断](faq.md#monitor)。
 
+两版启动时加载内置帧率代理，在游戏进程内维持目标帧率，停止管理时核验并恢复原值。工具与代理通过本地命名管道通信并校验进程身份，临时重连后重新建立代理会话；关闭代理后使用进程外监控。
+
 <a id="build"></a>
 
 ## 构建与验包
@@ -35,7 +37,7 @@
 ./scripts/release-draft.ps1 -Product ./dist/release -VerifyOnly -IncludeSetup
 ```
 
-安装包和 ZIP 共用同一份只读载荷，打包时逐文件比对摘要。标准版包含 `petit_planet_core.dll`、`PetitPlanetHudAgent.dll` 和 `PetitPlanetMultiAgent.dll`，Lite 仅提供单文件程序。
+安装包和 ZIP 共用同一份只读载荷，打包时逐文件比对摘要。标准版包含 `petit_planet_core.dll`、`PetitPlanetFpsAgent.dll`、`PetitPlanetHudAgent.dll` 和 `PetitPlanetMultiAgent.dll`，Lite 内嵌压缩帧率代理，仍提供单文件程序。
 
 - **查看清单** · 打包时加 `-KeepWork`，在临时构建目录查看 `Payload.csv`。
 - **仅打包便携版** · 手动工作流使用 `-PortableOnly` 生成 ZIP、Lite 和校验清单。验包时省略 `-IncludeSetup`。

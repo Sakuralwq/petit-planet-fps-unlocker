@@ -143,6 +143,7 @@ fn logger_rotation_redaction_allowlist_and_safe_export() {
     // Write enough entries to cross 256 KB rotation threshold
     let filler = "x".repeat(900);
     for i in 0..340 {
+        logger::log_info("Config", &filler);
         logger::log_info(
             "Config",
             &format!(
@@ -375,4 +376,82 @@ fn unicode_and_space_path_normalization_and_validation() {
         .expect("get_working_directory must use UTF-16 length");
     assert!(!launch_path.starts_with(r"\\?\"));
     assert!(!work_dir.starts_with(r"\\?\"));
+}
+
+#[test]
+fn shared_ini_strict_utf8_and_migration() {
+    let dir = CleanupDir(make_temp_dir("invalid_utf8"));
+    let source = dir.0.join("source.ini");
+    let target = dir.0.join("target.ini");
+    let bad = b"TargetFps=120\r\nFuture=\xff";
+    fs::write(&source, bad).unwrap();
+    assert!(pp_win32::config_store::open_shared(&source).is_err());
+    assert!(pp_win32::config_store::import_legacy(&source, &target).is_err());
+    assert_eq!(fs::read(&source).unwrap(), bad);
+    assert!(!target.exists());
+    fs::write(&source, "\u{feff}TargetFps=345\nFuture=中文").unwrap();
+    assert_eq!(
+        pp_win32::config_store::open_shared(&source)
+            .unwrap()
+            .0
+            .target_fps,
+        345
+    );
+    fs::write(&source, vec![0; 1024 * 1024 + 1]).unwrap();
+    assert!(pp_win32::config_store::open_shared(&source).is_err());
+}
+
+#[test]
+fn v2_protected_original_and_retry() {
+    use pp_win32::crypto::sha256_file_hex_dashed;
+    use std::os::windows::fs::OpenOptionsExt;
+    let _serial = GLOBAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let temp = CleanupDir(make_temp_dir("retry"));
+    let path = temp.0.join("config.ini");
+    let malformed = b"TargetFps=123\nTargetFps=99999\nFuture=old\n";
+    fs::write(&path, malformed).unwrap();
+    let sum = sha256_file_hex_dashed(&path).unwrap();
+    let blocked = temp.0.join(format!("config.ini.{sum}.bak"));
+    fs::create_dir(&blocked).unwrap();
+    assert!(config_store::open_shared(&path).is_err());
+    assert_eq!(fs::read(&path).unwrap(), malformed);
+    fs::remove_dir(&blocked).unwrap();
+    let (mut c, warn) = config_store::open_shared(&path).unwrap();
+    assert!(warn.is_some());
+    assert_eq!(fs::read(&blocked).unwrap(), malformed);
+    c.target_fps = 144;
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&path)
+        .unwrap();
+    assert!(config_store::save_shared(&mut c, &path).is_err());
+    assert_eq!(c.last_save_outcome, SaveOutcome::NotWritten);
+    drop(held);
+    assert_eq!(fs::read(&path).unwrap(), malformed);
+    config_store::save_shared(&mut c, &path).unwrap();
+    assert_eq!(config_store::open_shared(&path).unwrap().0.target_fps, 144);
+    assert_eq!(fs::read(&blocked).unwrap(), malformed);
+}
+
+#[test]
+fn v2_legacy_exact_bytes_and_overflow() {
+    let _serial = GLOBAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let temp = CleanupDir(make_temp_dir("limit"));
+    for size in [1048575, 1048576, 1048577] {
+        let mut bytes = "\u{feff}TargetFps=144\r\nFuture=中文".as_bytes().to_vec();
+        bytes.resize(size, b'Z');
+        let src = temp.0.join("legacy.ini");
+        let dst = temp.0.join(format!("{size}.ini"));
+        fs::write(&src, &bytes).unwrap();
+        let r = config_store::import_legacy(&src, &dst);
+        assert_eq!(r.is_ok(), size <= 1048576);
+        assert_eq!(fs::read(&src).unwrap(), bytes);
+        if r.is_ok() {
+            assert_eq!(fs::read(&dst).unwrap(), bytes);
+            assert_eq!(config_store::open_shared(&dst).unwrap().0.target_fps, 144);
+        } else {
+            assert!(!dst.exists());
+        }
+    }
 }

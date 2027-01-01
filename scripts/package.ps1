@@ -8,15 +8,19 @@
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 . "$PSScriptRoot/version.ps1"
+$null=& "$PSScriptRoot/prepare-linker.ps1" -Offline
 $Product = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Product)
 if (Test-Path -LiteralPath $Product) { throw 'Choose a new release directory' }
 $work = (New-Item -ItemType Directory -Path (Join-Path (Split-Path $Product) ([IO.Path]::GetRandomFileName()))).FullName
 try {
 $stage = Join-Path $work 'Stage'
 $lite = Join-Path $work 'PetitPlanetFpsUnlocker-Lite.exe'
-& "$PSScriptRoot/build.ps1" -OutputPath $lite
+# Build the shared FPS agent and embedded resource exactly once for this source tree.
+& "$PSScriptRoot/build-fps-agent.ps1" -OutputDirectory (Join-Path $PSScriptRoot '..\target\release') | Out-Host
+& "$PSScriptRoot/build.ps1" -OutputPath $lite -SkipFpsAgentBuild
 & "$PSScriptRoot/check-lite-isolation.ps1" -LiteExe $lite
-& "$PSScriptRoot/build-standard.ps1" -OutputPath $stage -RequireHudAgent
+& "$PSScriptRoot/build-standard.ps1" -OutputPath $stage -RequireHudAgent -SkipFpsAgentBuild
+& "$PSScriptRoot/link-sdk.ps1" -Stage $stage -Work $work
 Copy-Item -LiteralPath "$PSScriptRoot/启动说明.txt" -Destination $stage
 # Ship the redistribution terms for the pinned app-local Windows App SDK files.
 $packages = if ($env:NUGET_PACKAGES) { $env:NUGET_PACKAGES } else { Join-Path $HOME '.nuget/packages' }
@@ -75,6 +79,10 @@ if ($DenseZip) {
 }
 Copy-Item -LiteralPath $lite -Destination "$delivery/$prefix-Lite-x64.exe"
 function Write-Sums {
+    foreach($pair in @(@("$prefix-Lite-x64.exe",655360),@("$prefix-x64.zip",8388608),@("$prefix-Setup-x64.exe",7340032))) {
+        $file=Join-Path $delivery $pair[0]
+        if((Test-Path -LiteralPath $file) -and (Get-Item -LiteralPath $file).Length -gt $pair[1]){throw "Release size exceeded: $file"}
+    }
     $lines = Get-ChildItem $delivery -File | Where-Object Name -ne 'SHA256SUMS.txt' | Sort-Object @{Expression={$_.Name.ToLowerInvariant()};Descending=$true} | ForEach-Object {
         (Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant() + '  ' + $_.Name
     }

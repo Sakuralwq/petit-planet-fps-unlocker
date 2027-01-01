@@ -9,6 +9,7 @@ param(
     [Parameter(Mandatory)][string]$TargetPath,
     [string]$BinariesDir = '',
     [switch]$AllowRepoDocs,
+    [switch]$Evidence,
     [string[]]$ExtraForbiddenTokens = @()
 )
 $ErrorActionPreference = 'Stop'
@@ -39,6 +40,13 @@ $secretPatterns = @(
 if (-not [string]::IsNullOrWhiteSpace($curUser) -and $curUser.Length -ge 3) {
     $secretPatterns += @{ Name='CurrentUserName'; Rx="(?i)\b$([regex]::Escape($curUser))\b" }
 }
+if ($Evidence) {
+    # Evidence contains only reports, extracted logs, CSV, checksums and reviewed screenshots.
+    # Source examples and installation paths are checked separately without this switch.
+    $textExts += '.sha256'
+    $secretPatterns += @{ Name='AbsoluteDrivePath'; Rx='(?i)(?<![a-z0-9])[a-z]:[\\/]' }
+    $secretPatterns += @{ Name='NetworkPath'; Rx='\\\\[a-zA-Z0-9_.-]+\\' }
+}
 foreach ($tok in $ExtraForbiddenTokens) {
     if (-not [string]::IsNullOrWhiteSpace($tok)) {
         $secretPatterns += @{ Name='ExtraForbidden'; Rx="(?i)$([regex]::Escape($tok))" }
@@ -63,6 +71,11 @@ function Test-EntryBytes([string]$relName, [byte[]]$bytes, [bool]$isBinaryScan) 
     }
 
     $ext = [IO.Path]::GetExtension($leaf).ToLowerInvariant()
+    if ($Evidence -and ($ext -notin '.txt','.md','.csv','.log','.sha256','.png' -or
+            $norm -match '(^/|^[a-zA-Z]:|(^|/)\.\.(/|$))')) {
+        Add-Violation 'UnexpectedEvidenceItem' $norm 'Unexpected entry or path'
+        return
+    }
     if (($textExts -contains $ext) -or ($textNames -contains $leaf)) {
         try {
             $text = $strictUtf8.GetString($bytes)

@@ -5,10 +5,10 @@
 //! PetitPlanet.exe session. Communicates over a per-session fail-closed restricted named pipe:
 //!   \\.\pipe\PetitPlanetHudAgent.<pid>.<creationFileTime>
 //!
-//! Hardened v1.1.0 guarantees:
+//! Hardened v1.1.1 guarantees:
 //!   - No files or logs written to disk; no personal paths or UIDs embedded.
 //!   - No inline hooks; uses runtime IL2CPP reflection (CanvasRenderer.SetAlpha / GetAlpha).
-//!   - Thread-safe Rust Mutex + Atomics (no racy CRITICAL_SECTION init).
+//!   - Worker-owned state and a bounded request queue (no racy CRITICAL_SECTION init).
 //!   - RAII GC handle lifecycle (`il2cpp_gchandle_new_weakref` / `il2cpp_gchandle_new` / `free`) with
 //!     immediate dead-target pruning and optional `UnityEngine.Object.op_Implicit` liveness check.
 //!   - Fail-closed SDDL named pipe ACL (`PIPE_REJECT_REMOTE_CLIENTS`; never falls back to NULL DACL).
@@ -28,8 +28,10 @@
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::{null, null_mut};
+use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc::{self, SyncSender};
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{
@@ -59,8 +61,8 @@ use windows_sys::Win32::System::Pipes::{
 };
 use windows_sys::Win32::System::SystemInformation::GetTickCount64;
 use windows_sys::Win32::System::Threading::{
-    CreateEventW, CreateThread, GetCurrentProcess, GetCurrentProcessId, GetProcessTimes,
-    OpenProcessToken, ResetEvent, SetEvent, WaitForMultipleObjects,
+    CreateEventW, CreateThread, GetCurrentProcess, GetCurrentProcessId, GetCurrentThreadId,
+    GetProcessTimes, OpenProcessToken, ResetEvent, SetEvent, WaitForMultipleObjects,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, VK_CONTROL, VK_F10, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
@@ -222,7 +224,7 @@ impl Drop for OwnedSecurityDescriptor {
 /// Abstract IL2CPP runtime bridge so both production (`GameAssembly.dll`) and automated mock hosts
 /// share the exact same HUD visibility, GC handle lifecycle, watchdog, and pipe protocol code.
 pub trait Il2CppRuntime: Send + Sync {
-    fn attach_thread(&self);
+    fn attach_thread(&self) -> bool;
     fn detach_thread(&self) {}
     fn gc_handle_mode(&self) -> GcHandleMode;
     fn retain_target(&self, obj: usize) -> Option<u32>;
@@ -299,6 +301,11 @@ pub struct HudCore {
     rewrites: u64,
     consec_rewrites: i32,
     watchdog_tripped: bool,
+    stopped: bool,
+    owner_thread: u32,
+    last_thread: u32,
+    invalidated: u64,
+    cleanup_count: u32,
     targets: Vec<TrackedTarget>,
     runtime: Option<Arc<dyn Il2CppRuntime>>,
     wake: Option<Arc<WorkerWakeState>>,
@@ -325,6 +332,11 @@ impl HudCore {
             rewrites: 0,
             consec_rewrites: 0,
             watchdog_tripped: false,
+            stopped: false,
+            owner_thread: 0,
+            last_thread: 0,
+            invalidated: 0,
+            cleanup_count: 0,
             targets: Vec::new(),
             runtime: None,
             wake: None,
@@ -372,7 +384,34 @@ impl HudCore {
         }
     }
 
+    fn finish(&mut self) {
+        if self.stopped {
+            return;
+        }
+        self.stopped = true;
+        self.self_check_ok = false;
+        self.hotkey_vk = 0;
+        self.release_all_targets();
+        self.detach_current_thread();
+        self.runtime = None;
+        self.cleanup_count += 1;
+        self.valid_count = 0;
+        self.observed = Observed::Unknown;
+        self.phase = Phase::Error;
+        if self.error.is_empty() {
+            self.error = "stopped".into();
+        }
+        self.publish_wake(true);
+    }
+
     pub fn install_runtime(&mut self, rt: Arc<dyn Il2CppRuntime>) {
+        if self.stopped {
+            return;
+        }
+        self.owner_thread = unsafe { GetCurrentThreadId() };
+        self.last_thread = self.owner_thread;
+        self.watchdog_tripped = false;
+        self.hidden = false;
         self.release_all_targets();
         self.runtime = Some(rt);
         self.self_check_ok = true;
@@ -404,7 +443,8 @@ impl HudCore {
     fn resolve_live_ptr(rt: &dyn Il2CppRuntime, t: &TrackedTarget) -> Option<usize> {
         let ptr = match t.gc_handle {
             Some(h) => rt.resolve_target(h, t.raw_ptr)?,
-            None => t.raw_ptr,
+            None if rt.gc_handle_mode() == GcHandleMode::CheckedPtr => t.raw_ptr,
+            None => return None,
         };
         if ptr != 0 && rt.is_valid_canvas_renderer(ptr) {
             Some(ptr)
@@ -434,6 +474,7 @@ impl HudCore {
         // handles do not accumulate across scene transitions.
         self.targets.retain(|t| {
             let Some(ptr) = Self::resolve_live_ptr(rt.as_ref(), t) else {
+                self.invalidated += 1;
                 if let Some(h) = t.gc_handle {
                     rt.release_target(h);
                 }
@@ -507,6 +548,9 @@ impl HudCore {
                 rt.get_alpha(c).unwrap_or(1.0)
             };
             let gc_handle = rt.retain_target(c);
+            if gc_handle.is_none() && rt.gc_handle_mode() != GcHandleMode::CheckedPtr {
+                continue;
+            }
             self.targets.push(TrackedTarget {
                 gc_handle,
                 raw_ptr: c,
@@ -575,6 +619,7 @@ impl HudCore {
     }
 
     pub fn do_toggle_hotkey(&mut self) {
+        self.last_thread = unsafe { GetCurrentThreadId() };
         if !self.self_check_ok {
             return;
         }
@@ -591,6 +636,7 @@ impl HudCore {
     }
 
     pub fn run_watchdog_step(&mut self) {
+        self.last_thread = unsafe { GetCurrentThreadId() };
         if !self.self_check_ok || !self.hidden || self.watchdog_tripped {
             return;
         }
@@ -602,6 +648,7 @@ impl HudCore {
         let mut rewrites_added = 0u64;
         self.targets.retain(|t| {
             let Some(ptr) = Self::resolve_live_ptr(rt.as_ref(), t) else {
+                self.invalidated += 1;
                 if let Some(h) = t.gc_handle {
                     rt.release_target(h);
                 }
@@ -620,6 +667,10 @@ impl HudCore {
         });
         self.rewrites += rewrites_added;
         if valid == 0 {
+            self.valid_count = 0;
+            self.zero_alpha = 0;
+            self.watchdog_tripped = true;
+            self.publish_wake(false);
             self.observed = Observed::Unknown;
         } else if rewritten > 0 {
             self.consec_rewrites += 1;
@@ -635,10 +686,13 @@ impl HudCore {
     }
 
     pub fn handle_command(&mut self, raw: &str) -> String {
-        if let Some(ref rt) = self.runtime
-            && self.self_check_ok
-        {
-            rt.attach_thread();
+        if self.stopped || !self.self_check_ok {
+            return self.format_status();
+        }
+        self.last_thread = unsafe { GetCurrentThreadId() };
+        if !self.runtime.as_ref().is_some_and(|rt| rt.attach_thread()) {
+            self.error = "thread_attach_failed".into();
+            return self.format_status();
         }
         let line = raw.lines().next().unwrap_or("").trim_ascii();
         if line == "STATUS" {
@@ -681,7 +735,7 @@ impl HudCore {
             .unwrap_or("none");
         let tick = unsafe { GetTickCount64() };
         format!(
-            "agent=PetitPlanetHudAgent-1.1.0\n\
+            "agent=PetitPlanetHudAgent-{}\n\
              session_pid={}\n\
              session_created={}\n\
              phase={}\n\
@@ -699,8 +753,9 @@ impl HudCore {
              hotkeyMods={}\n\
              lastCmd={}\n\
              error={}\n\
-             updatedTickMs={}\n\
+             initTid={}\nlastTid={}\ninvalidated={}\ncleanupCount={}\nupdatedTickMs={}\n\
              END\n",
+            env!("CARGO_PKG_VERSION"),
             self.session_pid,
             self.session_created,
             self.phase.as_str(),
@@ -718,6 +773,10 @@ impl HudCore {
             self.hotkey_mods,
             self.last_cmd,
             self.error,
+            self.owner_thread,
+            self.last_thread,
+            self.invalidated,
+            self.cleanup_count,
             tick
         )
     }
@@ -729,8 +788,29 @@ impl Drop for HudCore {
     }
 }
 
+fn complete_request(bytes: &[u8]) -> Option<&str> {
+    let cmd = std::str::from_utf8(bytes).ok()?.strip_suffix('\n')?;
+    let cmd = cmd.strip_suffix('\r').unwrap_or(cmd);
+    (!cmd.is_empty() && !cmd.contains(['\0', '\n', '\r'])).then_some(cmd)
+}
+
+#[test]
+fn command_and_root_boundaries() {
+    assert!(is_hud_path("/Scene/HUDInfoPage(Clone)/Child"));
+    assert!(!is_hud_path("/Scene/HUDInfoPage(Clone)Extra/Child"));
+    for bad in [&b"HIDE"[..], b"HIDE\nSHOW\n", b"HIDE\0\n", b"HIDE\xff\n"] {
+        assert!(complete_request(bad).is_none());
+    }
+    assert_eq!(complete_request(b"STATUS\r\n"), Some("STATUS"));
+}
+
 fn is_hud_path(path: &str) -> bool {
-    HUD_ROOTS.iter().any(|root| path.contains(root))
+    HUD_ROOTS.iter().any(|root| {
+        path.match_indices(root).any(|(at, _)| {
+            let suffix = &path[at + root.len()..];
+            suffix.is_empty() || suffix.starts_with('/')
+        })
+    })
 }
 
 fn to_wide_null(s: &str) -> Vec<u16> {
@@ -980,13 +1060,14 @@ thread_local! {
 }
 
 impl Il2CppRuntime for LiveIl2CppRuntime {
-    fn attach_thread(&self) {
+    fn attach_thread(&self) -> bool {
         if IL2CPP_ATTACHED_THREAD.with(|c| c.get().is_null()) {
             let fn_attach: unsafe extern "C" fn(*mut c_void) -> *mut c_void =
                 unsafe { std::mem::transmute(self.api_thread_attach) };
             let il2_thread = unsafe { fn_attach(self.dom as *mut c_void) };
             IL2CPP_ATTACHED_THREAD.with(|c| c.set(il2_thread));
         }
+        IL2CPP_ATTACHED_THREAD.with(|c| !c.get().is_null())
     }
 
     fn detach_thread(&self) {
@@ -1217,6 +1298,9 @@ fn run_live_self_check(ga: HMODULE, stop: &PipeStop) -> Result<LiveSelfCheckOk, 
     let fn_attach: unsafe extern "C" fn(*mut c_void) -> *mut c_void =
         unsafe { std::mem::transmute(api(API_THREAD_ATTACH)) };
     let worker_il2_thread = unsafe { fn_attach(dom as *mut c_void) };
+    if worker_il2_thread.is_null() {
+        return Err(("thread_attach_failed", ga_stamp, ga_size));
+    }
     IL2CPP_ATTACHED_THREAD.with(|c| c.set(worker_il2_thread));
 
     let fn_corlib: unsafe extern "C" fn() -> *mut c_void =
@@ -1411,11 +1495,21 @@ impl PipeStop {
 }
 
 /// Runs the fail-closed, interruptible OVERLAPPED named pipe server loop until `stop` is signaled.
-pub(crate) fn run_pipe_server_loop(pipe_name: &str, core: Arc<Mutex<HudCore>>, stop: PipeStop) {
+fn run_pipe_server_loop(
+    pipe_name: &str,
+    handle: impl Fn(&str, Instant) -> Option<String>,
+    stop: PipeStop,
+) {
     let Some(sd) = build_fail_closed_pipe_sd() else {
         // FAIL CLOSED: Never create an unrestricted pipe with NULL DACL!
-        let mut c = core.lock().unwrap_or_else(|e| e.into_inner());
-        c.mark_error("pipe_acl_failed");
+        if let Some(f) = &stop.local_flag {
+            f.store(true, Ordering::Release)
+        } else {
+            GLOBAL_STOP_FLAG.store(true, Ordering::Release)
+        }
+        unsafe {
+            SetEvent(stop.event_raw());
+        }
         PHASE_ATOMIC.store(Phase::Error as u32, Ordering::Release);
         return;
     };
@@ -1481,11 +1575,14 @@ pub(crate) fn run_pipe_server_loop(pipe_name: &str, core: Arc<Mutex<HudCore>>, s
             }
         }
 
-        if !req.is_empty() && !stop.is_stopped() {
-            let req_str = String::from_utf8_lossy(&req);
-            let resp = {
-                let mut c = core.lock().unwrap_or_else(|e| e.into_inner());
-                c.handle_command(&req_str)
+        if !stop.is_stopped()
+            && let Some(req_str) = complete_request(&req)
+        {
+            if Instant::now() >= deadline {
+                continue;
+            }
+            let Some(resp) = handle(req_str, deadline) else {
+                continue;
             };
             let _ = write_overlapped(
                 &hp,
@@ -1500,8 +1597,6 @@ pub(crate) fn run_pipe_server_loop(pipe_name: &str, core: Arc<Mutex<HudCore>>, s
         // clean EOF (ERROR_BROKEN_PIPE), while a stalled client can never hang the server.
         drop(hp);
     }
-    let c = core.lock().unwrap_or_else(|e| e.into_inner());
-    c.detach_current_thread();
 }
 
 fn connect_overlapped(hp: &OwnedKernelHandle, io_evt: &OwnedKernelHandle, stop: &PipeStop) -> bool {
@@ -1667,17 +1762,62 @@ fn is_hotkey_combo_down(vk: i32, mods: i32, session_pid: u32) -> (bool, bool) {
     (matched, true)
 }
 
+struct Command {
+    raw: String,
+    deadline: Instant,
+    reply: SyncSender<String>,
+}
+impl Command {
+    fn dispatch(self, core: &mut HudCore, stopping: bool) {
+        if !stopping && !core.stopped && Instant::now() < self.deadline {
+            let _ = self.reply.try_send(core.handle_command(&self.raw));
+        }
+    }
+}
 struct PipeThreadArgs {
     pipe_name: String,
-    core: Arc<Mutex<HudCore>>,
+    request: SyncSender<Command>,
+    wake: Arc<WorkerWakeState>,
+    status: Arc<Mutex<String>>,
     stop: PipeStop,
+}
+
+fn latest_status(status: &Mutex<String>) -> String {
+    status.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+fn publish_status(status: &Mutex<String>, core: &HudCore) {
+    *status.lock().unwrap_or_else(|e| e.into_inner()) = core.format_status();
 }
 
 unsafe extern "system" fn pipe_thread_trampoline(param: *mut c_void) -> u32 {
     if !param.is_null() {
         let args = unsafe { Box::from_raw(param.cast::<PipeThreadArgs>()) };
         let _ = catch_unwind(AssertUnwindSafe(move || {
-            run_pipe_server_loop(&args.pipe_name, args.core, args.stop);
+            run_pipe_server_loop(
+                &args.pipe_name,
+                |raw, deadline| {
+                    if PHASE_ATOMIC.load(Ordering::Acquire) != Phase::Ready as u32 {
+                        // Always answer with the latest published snapshot (including terminal
+                        // Unsupported/Error and its reason), never the creation-time initial text.
+                        return Some(latest_status(&args.status));
+                    }
+                    let (reply, rx) = mpsc::sync_channel(1);
+                    args.request
+                        .try_send(Command {
+                            raw: raw.to_owned(),
+                            deadline,
+                            reply,
+                        })
+                        .ok()?;
+                    unsafe {
+                        SetEvent(args.wake.wake_event.raw());
+                    }
+                    rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                        .ok()
+                },
+                args.stop.clone(),
+            );
         }));
     }
     0
@@ -1691,6 +1831,61 @@ static GLOBAL_STOP_EVENT: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 unsafe extern "system" fn worker_thread_trampoline(_param: *mut c_void) -> u32 {
     worker_entry();
     0
+}
+
+// Lives only on the worker. DllMain never waits for a lock or thread.
+// This guard also runs for initialization failures and unwinding panics.
+// The pipe holds no engine state. Only the initializing worker runs commands and teardown.
+struct WorkerCleanup(OwnedKernelHandle, HudCore, PipeStop);
+static CLEANUP_STATUS: AtomicU32 = AtomicU32::new(0);
+impl WorkerCleanup {
+    fn shutdown(&mut self, timeout: u32) -> u32 {
+        if self.1.stopped {
+            return CLEANUP_STATUS.load(Ordering::Acquire);
+        }
+        unsafe {
+            SetEvent(self.2.event_raw());
+        }
+        let wait = unsafe { WaitForMultipleObjects(1, [self.0.raw()].as_ptr(), 0, timeout) };
+        let status = match wait {
+            WAIT_OBJECT_0 => 1,
+            258 => 2,
+            _ => 3,
+        };
+        if status != 1 {
+            self.1.error = if status == 2 {
+                "pipe_shutdown_timeout"
+            } else {
+                "pipe_wait_failed"
+            }
+            .into();
+            PHASE_ATOMIC.store(Phase::Error as u32, Ordering::Release);
+        }
+        self.1.finish();
+        CLEANUP_STATUS.store(status, Ordering::Release);
+        status
+    }
+}
+impl Drop for WorkerCleanup {
+    fn drop(&mut self) {
+        if self.2.local_flag.is_none() {
+            GLOBAL_STOP_FLAG.store(true, Ordering::Release);
+        }
+        self.shutdown(3000);
+    }
+}
+fn terminal_grace(stop: &PipeStop) {
+    // Keep the pipe thread alive briefly so a connecting host can read the terminal
+    // Unsupported/Error snapshot and its specific reason before WorkerCleanup stops it.
+    let deadline = Instant::now() + Duration::from_millis(2500);
+    while Instant::now() < deadline {
+        if stop.is_stopped() {
+            break;
+        }
+        unsafe {
+            WaitForMultipleObjects(1, [stop.event_raw()].as_ptr(), 0, 50);
+        }
+    }
 }
 
 fn worker_entry() {
@@ -1714,15 +1909,18 @@ fn worker_entry() {
         };
         let mut initial_core = HudCore::new(pid, created);
         initial_core.set_wake_state(wake.clone());
-        let core = Arc::new(Mutex::new(initial_core));
+        let (request, commands) = mpsc::sync_channel::<Command>(1);
         let Some(stop) = PipeStop::from_global(GLOBAL_STOP_EVENT.load(Ordering::Acquire)) else {
             return;
         };
 
         let pipe_name = format!(r"\\.\pipe\PetitPlanetHudAgent.{pid}.{created}");
+        let shared_status = Arc::new(Mutex::new(initial_core.format_status()));
         let pipe_args = Box::into_raw(Box::new(PipeThreadArgs {
             pipe_name,
-            core: core.clone(),
+            request,
+            wake: wake.clone(),
+            status: shared_status.clone(),
             stop: stop.clone(),
         }));
         let pipe_th = unsafe {
@@ -1735,19 +1933,18 @@ fn worker_entry() {
                 null_mut(),
             )
         };
-        if !pipe_th.is_null() {
-            unsafe {
-                CloseHandle(pipe_th);
-            }
-        } else {
-            // Reclaim heap args if thread creation failed.
+        let Some(pipe_thread) = OwnedKernelHandle::from_raw(pipe_th) else {
             let _ = unsafe { Box::from_raw(pipe_args) };
-        }
+            PHASE_ATOMIC.store(Phase::Error as u32, Ordering::Release);
+            return;
+        };
+        let mut owner = WorkerCleanup(pipe_thread, initial_core, stop.clone());
 
         let ga_w = to_wide_null("GameAssembly.dll");
         let up_w = to_wide_null("UnityPlayer.dll");
         let already_loaded = unsafe { !GetModuleHandleW(ga_w.as_ptr()).is_null() };
         let mut ga: HMODULE = null_mut();
+        let mut ready = false;
         for _ in 0..900 {
             if stop.is_stopped() {
                 return;
@@ -1755,15 +1952,18 @@ fn worker_entry() {
             ga = unsafe { GetModuleHandleW(ga_w.as_ptr()) };
             let up = unsafe { GetModuleHandleW(up_w.as_ptr()) };
             if !ga.is_null() && !up.is_null() {
+                ready = true;
                 break;
             }
             let handles = [stop.event_raw()];
             unsafe { WaitForMultipleObjects(1, handles.as_ptr(), 0, 100) };
         }
-        if ga.is_null() {
-            let mut c = core.lock().unwrap_or_else(|e| e.into_inner());
+        if !ready {
+            let c = &mut owner.1;
             c.mark_error("game_assembly_missing");
+            publish_status(&shared_status, c);
             PHASE_ATOMIC.store(Phase::Error as u32, Ordering::Release);
+            terminal_grace(&stop);
             return;
         }
 
@@ -1771,7 +1971,12 @@ fn worker_entry() {
             let cls_w = to_wide_null("UnityWndClass");
             let mut waited = 0u32;
             while waited < 20_000 && !stop.is_stopped() {
-                if unsafe { !FindWindowW(cls_w.as_ptr(), null()).is_null() } {
+                let hwnd = unsafe { FindWindowW(cls_w.as_ptr(), null()) };
+                let mut owner = 0u32;
+                if !hwnd.is_null()
+                    && unsafe { GetWindowThreadProcessId(hwnd, &mut owner) } != 0
+                    && owner == pid
+                {
                     break;
                 }
                 let handles = [stop.event_raw()];
@@ -1787,21 +1992,29 @@ fn worker_entry() {
             return;
         }
 
-        // Run self-check without holding mutex so STATUS queries never stall.
+        // The pipe can answer initialization status while the worker runs self-check.
         match run_live_self_check(ga, &stop) {
             Ok((rt, stamp, size)) => {
-                let mut c = core.lock().unwrap_or_else(|e| e.into_inner());
+                let c = &mut owner.1;
                 c.client_stamp = stamp;
                 c.client_image_size = size;
                 c.install_runtime(rt);
-                PHASE_ATOMIC.store(Phase::Ready as u32, Ordering::Release);
+                publish_status(&shared_status, c);
+                PHASE_ATOMIC.store(c.phase as u32, Ordering::Release);
+                if !c.self_check_ok {
+                    terminal_grace(&stop);
+                    return;
+                }
             }
             Err((err, stamp, size)) => {
-                let mut c = core.lock().unwrap_or_else(|e| e.into_inner());
+                let c = &mut owner.1;
                 c.client_stamp = stamp;
                 c.client_image_size = size;
                 c.mark_unsupported(err);
+                publish_status(&shared_status, c);
                 PHASE_ATOMIC.store(Phase::Unsupported as u32, Ordering::Release);
+                terminal_grace(&stop);
+                return;
             }
         }
 
@@ -1810,6 +2023,9 @@ fn worker_entry() {
         let mut prev_hotkey_down = false;
         let mut seen_hotkey_gen = wake.hotkey_gen.load(Ordering::Acquire);
         while !stop.is_stopped() {
+            if let Ok(command) = commands.try_recv() {
+                command.dispatch(&mut owner.1, stop.is_stopped());
+            }
             let cur_gen = wake.hotkey_gen.load(Ordering::Acquire);
             if cur_gen != seen_hotkey_gen {
                 seen_hotkey_gen = cur_gen;
@@ -1823,7 +2039,12 @@ fn worker_entry() {
             // (0 wakeups/s, 0 Mutex locks, 0 Win32 polling syscalls inside PetitPlanet.exe).
             if !wd_active && vk <= 0 {
                 prev_hotkey_down = false;
-                unsafe { WaitForMultipleObjects(2, wait_handles.as_ptr(), 0, WAIT_INFINITE) };
+                if unsafe { WaitForMultipleObjects(2, wait_handles.as_ptr(), 0, WAIT_INFINITE) }
+                    == u32::MAX
+                {
+                    PHASE_ATOMIC.store(Phase::Error as u32, Ordering::Release);
+                    break;
+                }
                 continue;
             }
 
@@ -1832,7 +2053,7 @@ fn worker_entry() {
                 let (down, fg) = is_hotkey_combo_down(vk, mods, pid);
                 is_fg = fg;
                 if down && !prev_hotkey_down {
-                    let mut c = core.lock().unwrap_or_else(|e| e.into_inner());
+                    let c = &mut owner.1;
                     c.prev_hotkey_down = true;
                     c.do_toggle_hotkey();
                     wd_active = c.is_watchdog_active();
@@ -1849,7 +2070,7 @@ fn worker_entry() {
                 let now = unsafe { GetTickCount64() };
                 if now.saturating_sub(last_wd) >= WATCHDOG_INTERVAL_MS {
                     last_wd = now;
-                    let mut c = core.lock().unwrap_or_else(|e| e.into_inner());
+                    let c = &mut owner.1;
                     c.run_watchdog_step();
                     wd_active = c.is_watchdog_active();
                 }
@@ -1863,10 +2084,12 @@ fn worker_entry() {
             } else {
                 POLL_SLEEP_MS as u32
             };
-            unsafe { WaitForMultipleObjects(2, wait_handles.as_ptr(), 0, sleep_ms) };
+            if unsafe { WaitForMultipleObjects(2, wait_handles.as_ptr(), 0, sleep_ms) } == u32::MAX
+            {
+                PHASE_ATOMIC.store(Phase::Error as u32, Ordering::Release);
+                break;
+            }
         }
-        let c = core.lock().unwrap_or_else(|e| e.into_inner());
-        c.detach_current_thread();
     });
 }
 
@@ -1976,7 +2199,9 @@ mod tests {
     }
 
     impl Il2CppRuntime for MockRuntime {
-        fn attach_thread(&self) {}
+        fn attach_thread(&self) -> bool {
+            true
+        }
         fn gc_handle_mode(&self) -> GcHandleMode {
             self.mode
         }
@@ -2014,6 +2239,98 @@ mod tests {
         }
     }
 
+    #[test]
+    fn v4_shared_status_publishes_terminal_reason_not_initial() {
+        let mut c = HudCore::new(1, 2);
+        let status = Mutex::new(c.format_status());
+        assert!(latest_status(&status).contains("phase=initializing"));
+        c.mark_unsupported("fixture_unsupported_reason");
+        publish_status(&status, &c);
+        let terminal = latest_status(&status);
+        assert!(terminal.contains("phase=unsupported"), "{terminal}");
+        assert!(
+            terminal.contains("error=fixture_unsupported_reason"),
+            "{terminal}"
+        );
+        assert!(terminal.contains("selfCheck=failed"), "{terminal}");
+        c.mark_error("fixture_init_error");
+        publish_status(&status, &c);
+        let error = latest_status(&status);
+        assert!(
+            error.contains("phase=error") && error.contains("error=fixture_init_error"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn v3_worker_cleanup() {
+        for (joined, init) in [(true, true), (false, true), (true, false)] {
+            let event = |signaled| unsafe {
+                OwnedKernelHandle::from_raw(CreateEventW(null_mut(), 1, signaled, null_mut()))
+                    .unwrap()
+            };
+            let stop = PipeStop::from_local(Arc::new(AtomicBool::new(false)), Arc::new(event(0)));
+            let mut guard = WorkerCleanup(event(joined as i32), HudCore::new(1, 1), stop);
+            let rt = Arc::new(MockRuntime::new(GcHandleMode::Weak));
+            if init {
+                guard.1.install_runtime(rt.clone());
+            } else {
+                guard.1.mark_error("init_failed");
+            }
+            let (reply, rx) = mpsc::sync_channel(1);
+            let cmd = |deadline| Command {
+                raw: "HIDE".into(),
+                deadline,
+                reply: reply.clone(),
+            };
+            cmd(Instant::now()).dispatch(&mut guard.1, false);
+            assert!(rx.try_recv().is_err());
+            if init {
+                cmd(Instant::now() + Duration::from_secs(1)).dispatch(&mut guard.1, false);
+                assert!(rx.try_recv().is_ok());
+                rt.collect_object(0x1000);
+                guard.1.run_watchdog_step();
+                assert!(guard.1.invalidated > 0);
+            }
+            assert_eq!(guard.shutdown(1), if joined { 1 } else { 2 });
+            cmd(Instant::now() + Duration::from_secs(1)).dispatch(&mut guard.1, false);
+            assert!(rx.try_recv().is_err());
+            assert_eq!(guard.1.cleanup_count, 1);
+            assert!(rt.gc_table.lock().unwrap().is_empty());
+            println!(
+                "init={init} joined={joined} owner={} last={} cleanup={} error={}",
+                guard.1.owner_thread, guard.1.last_thread, guard.1.cleanup_count, guard.1.error
+            );
+        }
+    }
+    #[test]
+    fn v2_finite_hud_lifecycle() {
+        for n in 0..8 {
+            let mut c = HudCore::new(1, n);
+            let rt = Arc::new(MockRuntime::new(GcHandleMode::Weak));
+            c.install_runtime(rt.clone());
+            c.handle_command("HIDE");
+            rt.collect_object(0x1000);
+            c.run_watchdog_step();
+            c.handle_command("RESCAN");
+            c.finish();
+            c.finish();
+            assert!(rt.gc_table.lock().unwrap().is_empty());
+            let state = c.handle_command("HIDE");
+            println!(
+                "cycle {n} tid={} invalid={} cleanup={}",
+                c.last_thread, c.invalidated, c.cleanup_count
+            );
+            assert!(state.contains("cleanupCount=1\n") && c.invalidated > 0 && c.runtime.is_none());
+        }
+    }
+    #[test]
+    fn v2_late_command_after_failure() {
+        let mut c = HudCore::new(123, 1);
+        c.mark_error("fixture_init");
+        let s = c.handle_command("HOTKEY 122 0");
+        assert!(s.contains("error=fixture_init\n"), "{s}");
+    }
     #[test]
     fn mock_host_gc_handles_hide_show_watchdog_and_pipe() {
         let rt = Arc::new(MockRuntime::new(GcHandleMode::Weak));
@@ -2075,7 +2392,11 @@ mod tests {
         let srv_core = core.clone();
         let srv_stop = PipeStop::from_local(stop_flag.clone(), stop_evt.clone());
         let srv = thread::spawn(move || {
-            run_pipe_server_loop(&srv_pipe, srv_core, srv_stop);
+            run_pipe_server_loop(
+                &srv_pipe,
+                |s, _| Some(srv_core.lock().unwrap().handle_command(s)),
+                srv_stop,
+            );
         });
 
         thread::sleep(Duration::from_millis(60));

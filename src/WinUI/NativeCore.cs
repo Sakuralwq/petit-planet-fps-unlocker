@@ -254,6 +254,9 @@ namespace PetitPlanetFpsUnlocker
         internal const uint PP_CFG_FLAG_MIN_ON_LAUNCH = 1u << 5;
         internal const uint PP_CFG_FLAG_MIN_TO_TRAY = 1u << 6;
         internal const uint PP_CFG_FLAG_UNLOCK_MULTI_INSTANCE = 1u << 7;
+        // Opt-out: clear means the built-in in-process FPS agent is enabled (default).
+        internal const uint PP_CFG_FLAG_FPS_AGENT_DISABLED = 1u << 8;
+        internal static bool HudRuntimeActive;
 
         private const uint LOAD_LIBRARY_SEARCH_APPLICATION_DIR = 0x00000200;
         private const uint LOAD_LIBRARY_SEARCH_SYSTEM32 = 0x00000800;
@@ -266,6 +269,8 @@ namespace PetitPlanetFpsUnlocker
         {
             SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
             uint abi = pp_abi_version();
+            if (CallUtf8(pp_product_version, out string version, 32) != PP_OK || version != ProductInfo.Version)
+                throw new InvalidOperationException("Native core product version mismatch.");
             // Older releases used the same config layout but lacked generation-bound close.
             // A no-op null probe rejects that combination before touching configuration.
             if (abi == ExpectedAbiVersion && ProbeClose(IntPtr.Zero, 0, out _) != PP_ERR_NULL_PTR)
@@ -642,6 +647,10 @@ namespace PetitPlanetFpsUnlocker
         internal static extern int pp_engine_set_target_fps(PpEngineSafeHandle engine, int fps);
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int pp_engine_set_runtime_context(PpEngineSafeHandle engine,
+            uint edition, uint hudEnabled, uint multiEnabled);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         internal static extern int pp_engine_get_snapshot(PpEngineSafeHandle engine, ref PpEngineSnapshot out_snap,
             byte[] display_buf, uint display_cap, out uint display_len,
             byte[] game_key_buf, uint key_cap, out uint key_len);
@@ -681,9 +690,23 @@ namespace PetitPlanetFpsUnlocker
             byte[] key_buf, uint key_cap, out uint key_len);
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int pp_engine_end_failed_generation(PpEngineSafeHandle engine,
+            ulong generation, out uint out_ended, byte[] key_buf, uint key_cap, out uint key_len);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         internal static extern int pp_engine_stop_monitoring(PpEngineSafeHandle engine, out uint out_stopped,
             byte[] rec_buf, uint rec_cap, out uint rec_len);
 
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int pp_engine_stop_monitoring_generation(PpEngineSafeHandle engine, ulong generation,
+            out uint out_matched, out uint out_stopped, byte[] rec_buf, uint rec_cap, out uint rec_len);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int pp_engine_decline_force(PpEngineSafeHandle engine, ulong generation);
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int pp_engine_restoration(PpEngineSafeHandle engine,ulong generation,out uint outcome);
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int pp_engine_force_confirmed(PpEngineSafeHandle engine, ulong generation, out uint result);
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         internal static extern int pp_engine_close_session(PpEngineSafeHandle engine, ulong generation, out uint result);
 
@@ -901,6 +924,7 @@ namespace PetitPlanetFpsUnlocker
             internal bool MinimizeOnLaunch { get; init; }
             internal bool MinimizeToTrayOnClose { get; init; }
             internal bool UnlockMultiInstance { get; init; }
+            internal bool FpsAgent { get; init; }
             internal int MultiInstanceCount { get; init; }
         }
 
@@ -924,6 +948,7 @@ namespace PetitPlanetFpsUnlocker
                 MinimizeOnLaunch = (f.flags & NativeCore.PP_CFG_FLAG_MIN_ON_LAUNCH) != 0,
                 MinimizeToTrayOnClose = (f.flags & NativeCore.PP_CFG_FLAG_MIN_TO_TRAY) != 0,
                 UnlockMultiInstance = (f.flags & NativeCore.PP_CFG_FLAG_UNLOCK_MULTI_INSTANCE) != 0,
+                FpsAgent = (f.flags & NativeCore.PP_CFG_FLAG_FPS_AGENT_DISABLED) == 0,
                 MultiInstanceCount = f.multi_instance_count
             };
         }
@@ -959,7 +984,8 @@ namespace PetitPlanetFpsUnlocker
 
         private string GetStr(uint id)
         {
-            NativeCore.CallUtf8((byte[] b, uint c, out uint l) => NativeCore.pp_config_get_string(Handle, id, b, c, out l), out string s, 512);
+            int st=NativeCore.CallUtf8((byte[] b, uint c, out uint l) => NativeCore.pp_config_get_string(Handle, id, b, c, out l), out string s, 512);
+            if(st!=NativeCore.PP_OK) throw new NativeStateReadException($"Config string read failed ({st}).");
             return s;
         }
 
@@ -967,6 +993,19 @@ namespace PetitPlanetFpsUnlocker
         {
             NativeCore.pp_config_set_string(Handle, id, NativeCore.ToUtf8Null(value ?? string.Empty));
         }
+
+        internal int Preset(int index)
+        {
+            if ((uint)index>=10) throw new ArgumentOutOfRangeException(nameof(index));
+            return int.TryParse(GetStr(100u+(uint)index),out int n) && n is >=1 and <=1000 ? n : 0;
+        }
+        internal void Preset(int index,int value)
+        {
+            if ((uint)index>=10 || (uint)value>1000) throw new ArgumentOutOfRangeException();
+            int st=NativeCore.pp_config_set_string(Handle,100u+(uint)index,NativeCore.ToUtf8Null(value==0?"":value.ToString()));
+            if(st!=NativeCore.PP_OK) throw new NativeStateReadException($"Preset write failed ({st}).");
+        }
+        internal int TargetFor(int index,int global) => UnlockMultiInstance && Preset(index) is >0 and var n ? n : global;
 
         internal string GamePath { get => GetStr(NativeCore.PP_CFG_STR_GAME_PATH); set => SetStr(NativeCore.PP_CFG_STR_GAME_PATH, value); }
         internal string LaunchArgs { get => GetStr(NativeCore.PP_CFG_STR_LAUNCH_ARGS); set => SetStr(NativeCore.PP_CFG_STR_LAUNCH_ARGS, value); }
@@ -990,6 +1029,7 @@ namespace PetitPlanetFpsUnlocker
         internal bool MinimizeOnLaunch { get => GetFlag(NativeCore.PP_CFG_FLAG_MIN_ON_LAUNCH); set => SetFlag(NativeCore.PP_CFG_FLAG_MIN_ON_LAUNCH, value); }
         internal bool MinimizeToTrayOnClose { get => GetFlag(NativeCore.PP_CFG_FLAG_MIN_TO_TRAY); set => SetFlag(NativeCore.PP_CFG_FLAG_MIN_TO_TRAY, value); }
         internal bool UnlockMultiInstance { get => GetFlag(NativeCore.PP_CFG_FLAG_UNLOCK_MULTI_INSTANCE); set => SetFlag(NativeCore.PP_CFG_FLAG_UNLOCK_MULTI_INSTANCE, value); }
+        internal bool FpsAgent { get => !GetFlag(NativeCore.PP_CFG_FLAG_FPS_AGENT_DISABLED); set => SetFlag(NativeCore.PP_CFG_FLAG_FPS_AGENT_DISABLED, !value); }
         internal int MultiInstanceCount
         {
             get => ReadFields().multi_instance_count;
@@ -1043,7 +1083,7 @@ namespace PetitPlanetFpsUnlocker
             NativeCore.PpConfirmCallback cb = null;
             if (preferShared != null)
             {
-                cb = (ptr, len, _) => preferShared(NativeCore.DecodePtrUtf8(ptr, len)) ? 1u : 0u;
+                cb = (ptr, len, _) => {try{return preferShared(NativeCore.DecodePtrUtf8(ptr, len)) ? 1u : 0u;}catch(Exception){return 0u;}};
             }
             var warnBuf = new byte[2048];
             var errBuf = new byte[2048];
@@ -1131,7 +1171,7 @@ namespace PetitPlanetFpsUnlocker
         internal bool PreserveDraft(out string feedback, out string savedPath)
         {
             var fbBuf = new byte[2048];
-            var pathBuf = new byte[1024];
+            var pathBuf = new byte[32768 * 4 + 1]; // mutating export: never retry
             int st = NativeCore.pp_config_preserve_draft(Handle, fbBuf, (uint)fbBuf.Length, out uint fbLen,
                 pathBuf, (uint)pathBuf.Length, out uint pLen);
             feedback = NativeCore.DecodeUtf8(fbBuf, fbLen);
@@ -1213,12 +1253,11 @@ namespace PetitPlanetFpsUnlocker
 
         internal static string LaunchArguments(AppConfig config)
         {
-            var outBuf = new byte[1024];
-            var errBuf = new byte[1024];
-            int st = NativeCore.pp_display_launch_args(config.Handle,
-                outBuf, (uint)outBuf.Length, out uint outLen,
-                errBuf, (uint)errBuf.Length, out uint errLen);
-            if (st == NativeCore.PP_OK) return NativeCore.DecodeUtf8(outBuf, outLen);
+            var errBuf = new byte[4096];
+            uint errLen = 0;
+            int st = NativeCore.CallUtf8((byte[] b, uint cap, out uint len) =>
+                NativeCore.pp_display_launch_args(config.Handle,b,cap,out len,errBuf,(uint)errBuf.Length,out errLen), out string args,1024);
+            if (st == NativeCore.PP_OK) return args;
             throw new IOException(errLen > 0 ? NativeCore.DecodeUtf8(errBuf, errLen) : "显示设置无效。");
         }
     }
@@ -1459,7 +1498,7 @@ namespace PetitPlanetFpsUnlocker
         internal int TargetFps
         {
             get => ReadSnapshot(false).snap.target_fps;
-            set { if (!disposed && !handle.IsInvalid) NativeCore.pp_engine_set_target_fps(handle, value); }
+            set { if (disposed || handle.IsInvalid || NativeCore.pp_engine_set_target_fps(handle, value)!=NativeCore.PP_OK) throw new NativeStateReadException("Target update failed"); }
         }
 
         internal EngineState State => (EngineState)ReadSnapshot(false).snap.state;
@@ -1488,14 +1527,19 @@ namespace PetitPlanetFpsUnlocker
 
         internal static bool ValidateGameExecutablePath(string raw, out string fullPath, out string error)
         {
-            var outBuf = new byte[1024];
-            var errBuf = new byte[1024];
-            int st = NativeCore.pp_validate_game_path(NativeCore.ToUtf8Null(raw ?? string.Empty),
-                outBuf, (uint)outBuf.Length, out uint oLen,
-                errBuf, (uint)errBuf.Length, out uint eLen);
+            var input = NativeCore.ToUtf8Null(raw ?? string.Empty);
+            var errBuf = new byte[4096];
+            uint eLen = 0;
+            int st = NativeCore.CallUtf8((byte[] b, uint cap, out uint len) =>
+                NativeCore.pp_validate_game_path(input, b, cap, out len, errBuf, (uint)errBuf.Length, out eLen), out string canonical, 1024);
+            if (st == NativeCore.PP_ERR_BUFFER_TOO_SMALL) {
+                fullPath = null;
+                error = "路径超出缓冲区容量。";
+                return false;
+            }
             if (st == NativeCore.PP_OK)
             {
-                fullPath = NativeCore.DecodeUtf8(outBuf, oLen);
+                fullPath = canonical;
                 error = null;
                 return true;
             }
@@ -1542,6 +1586,10 @@ namespace PetitPlanetFpsUnlocker
                     cfgPtr = cfg.Handle.DangerousGetHandle();
                 }
                 if (cancellationToken.IsCancellationRequested) Volatile.Write(ref cancelBuf[0], 1u);
+                int ctxSt = NativeCore.pp_engine_set_runtime_context(handle, 0u,
+                    NativeCore.HudRuntimeActive ? 1u : 0u,
+                    cfg != null && cfg.UnlockMultiInstance ? 1u : 0u);
+                if (ctxSt != NativeCore.PP_OK) { error = "无法设置运行时探测环境。"; return false; }
                 var pidBuf = new byte[8192];
                 var errBuf = new byte[8192];
                 int st = NativeCore.pp_engine_start_launch(
@@ -1591,6 +1639,10 @@ namespace PetitPlanetFpsUnlocker
                     cfgPtr = cfg.Handle.DangerousGetHandle();
                 }
                 if (cancellationToken.IsCancellationRequested) Volatile.Write(ref cancelBuf[0], 1u);
+                int ctxSt = NativeCore.pp_engine_set_runtime_context(handle, 0u,
+                    NativeCore.HudRuntimeActive ? 1u : 0u,
+                    cfg != null && cfg.UnlockMultiInstance ? 1u : 0u);
+                if (ctxSt != NativeCore.PP_OK) { error = "无法设置运行时探测环境。"; return false; }
                 var cand = new NativeCore.PpGameCandidate
                 {
                     struct_size = (uint)Marshal.SizeOf<NativeCore.PpGameCandidate>(),
@@ -1651,7 +1703,33 @@ namespace PetitPlanetFpsUnlocker
             return true;
         }
 
+        // Generation-bound variant for batch stop: never ends a newer session.
+        internal bool EndFailedManagement(long generation, out string key)
+        {
+            key = null;
+            if (generation <= 0) return false;
+            var keyBuf = new byte[128];
+            int st = NativeCore.pp_engine_end_failed_generation(handle, (ulong)generation, out uint ended,
+                keyBuf, (uint)keyBuf.Length, out uint kLen);
+            if (st != NativeCore.PP_OK || ended == 0) return false;
+            key = kLen > 0 ? NativeCore.DecodeUtf8(keyBuf, kLen) : null;
+            return true;
+        }
+
         internal bool StopMonitoring() => StopMonitoring(out _);
+
+        internal bool StopMonitoring(long generation, out string recoveryFailure, out bool matched)
+        {
+            recoveryFailure = null;
+            matched = false;
+            if (disposed || handle.IsInvalid) { matched = false; return false; }
+            var recBuf = new byte[1024];
+            int st = NativeCore.pp_engine_stop_monitoring_generation(handle, (ulong)generation,
+                out uint m, out uint stopped, recBuf, (uint)recBuf.Length, out uint rLen);
+            matched = st == NativeCore.PP_OK && m != 0;
+            if (rLen > 0) recoveryFailure = NativeCore.DecodeUtf8(recBuf, rLen);
+            return matched && stopped != 0;
+        }
 
         internal bool StopMonitoring(out string recoveryFailure)
         {
@@ -1665,10 +1743,15 @@ namespace PetitPlanetFpsUnlocker
 
         internal enum CloseResult : uint { Unknown, Confirmed, Requested, Failed }
 
-        internal CloseResult CloseSession(long generation)
+        internal void DeclineForce(long generation) => NativeCore.pp_engine_decline_force(handle,(ulong)generation);
+        internal uint Restoration(long generation) => NativeCore.pp_engine_restoration(handle,(ulong)generation,out uint status)==NativeCore.PP_OK ? status : 0;
+        internal CloseResult CloseSession(long generation, bool force=false)
         {
             if (disposed || handle.IsInvalid || handle.IsClosed) return CloseResult.Unknown;
-            if (NativeCore.pp_engine_close_session(handle, (ulong)generation, out uint result) != NativeCore.PP_OK)
+            uint result;
+            int st=force ? NativeCore.pp_engine_force_confirmed(handle,(ulong)generation,out result)
+                         : NativeCore.pp_engine_close_session(handle,(ulong)generation,out result);
+            if (st != NativeCore.PP_OK)
                 return CloseResult.Unknown;
             if (result == (uint)CloseResult.Confirmed) CheckTrackedProcessExited();
             return (CloseResult)result;

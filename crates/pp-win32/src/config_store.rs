@@ -1,5 +1,5 @@
 use std::fs::{self, File, OpenOptions};
-use std::io::{ErrorKind, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
@@ -41,7 +41,22 @@ fn fingerprint_bytes(data: &[u8]) -> String {
     }
 }
 
+const MAX_INI: u64 = 1024 * 1024;
+fn read_ini(path: &Path) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    File::open(path)?
+        .take(MAX_INI + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_INI {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    Ok(bytes)
+}
+
 fn fingerprint_file(path: &Path) -> Result<String, std::io::Error> {
+    if fs::metadata(path).is_ok_and(|m| m.len() > MAX_INI) {
+        return Err(ErrorKind::InvalidData.into());
+    }
     match sha256_file_hex_dashed(path) {
         Ok(h) => Ok(h),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(String::new()),
@@ -70,12 +85,19 @@ fn write_atomic_new(path: &Path, bytes: &[u8]) -> Result<(), std::io::Error> {
     Ok(())
 }
 
-fn try_write_copy(path: &Path, bytes: &[u8]) -> bool {
-    if write_atomic_new(path, bytes).is_err() {
-        let _ = fs::remove_file(path);
-        return false;
+// A draft is an exact salvage copy, not necessarily a loadable active INI.
+fn copy_matches(path: &Path, bytes: &[u8]) -> std::io::Result<bool> {
+    let file = File::open(path)?;
+    if file.metadata()?.len() != bytes.len() as u64 {
+        return Ok(false);
     }
-    matches!(fingerprint_file(path), Ok(h) if h == fingerprint_bytes(bytes))
+    let mut actual = Vec::new();
+    file.take(bytes.len() as u64 + 1).read_to_end(&mut actual)?;
+    Ok(actual == bytes)
+}
+
+fn try_write_copy(path: &Path, bytes: &[u8]) -> bool {
+    write_atomic_new(path, bytes).is_ok() && copy_matches(path, bytes).unwrap_or(false)
 }
 
 fn win32_replace_file(
@@ -141,12 +163,13 @@ pub fn load_from_path(path: &Path) -> (AppConfig, Option<String>) {
     if path.as_os_str().is_empty() {
         return (cfg, None);
     }
-    if !path.exists() {
+    if matches!(path.try_exists(), Ok(false)) {
         return (cfg, None);
     }
-    let bytes = match fs::read(path) {
+    let bytes = match read_ini(path) {
         Ok(b) => b,
         Err(e) => {
+            cfg.write_blocked = true;
             return (
                 cfg,
                 Some(format!(
@@ -156,12 +179,25 @@ pub fn load_from_path(path: &Path) -> (AppConfig, Option<String>) {
             );
         }
     };
-    let text = String::from_utf8_lossy(&bytes);
-    let (mut parsed, has_invalid, count) = AppConfig::parse_ini(&text);
-    if parsed.game_path.is_empty() {
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        let msg =
+            "config.ini 不是有效 UTF-8。原件已保留，请恢复备份或移走损坏文件后重启以使用默认值。"
+                .to_string();
+        cfg.write_blocked = true;
+        cfg.write_blocked_reason = Some(msg.clone());
+        return (cfg, Some(msg));
+    };
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let (mut parsed, has_invalid, count) = AppConfig::parse_ini(text);
+    if parsed.game_path.is_empty()
+        && !text.lines().any(|l| {
+            l.split_once('=')
+                .is_some_and(|(k, _)| k.trim().eq_ignore_ascii_case("GamePath"))
+        })
+    {
         parsed.game_path = cfg.game_path;
     }
-    parsed.known_entries = count;
+    parsed.known_entries = count + i32::from(count == 0 && has_shared_extension(&parsed.extra));
     cfg = parsed;
     let warn = if has_invalid {
         Some("config.ini 中包含异常项，已保留有效配置并对异常项恢复默认值。".to_string())
@@ -174,6 +210,9 @@ pub fn load_from_path(path: &Path) -> (AppConfig, Option<String>) {
 pub fn open_shared(path: &Path) -> Result<(AppConfig, Option<String>), String> {
     let before = try_fingerprint(path)?;
     let (mut cfg, mut warning) = load_from_path(path);
+    if cfg.write_blocked {
+        return Err(warning.unwrap());
+    }
     let after = try_fingerprint(path)?;
     if after != before {
         return Err("读取期间配置已改变，请重新打开。".to_string());
@@ -182,7 +221,11 @@ pub fn open_shared(path: &Path) -> Result<(AppConfig, Option<String>), String> {
     if !before.is_empty() && (cfg.known_entries == 0 || warning.is_some()) {
         let backup = PathBuf::from(format!("{}.{}.bak", path.display(), before));
         if !backup.exists() {
-            fs::copy(path, &backup).map_err(|_| "无法保留原配置。".to_string())?;
+            let original = read_ini(path).map_err(|e| format_io_error(&e))?;
+            if fingerprint_bytes(&original) != before {
+                return Err("配置已更改，已停止备份。".into());
+            }
+            write_atomic_new(&backup, &original).map_err(|_| "无法保留原配置。".to_string())?;
         }
         if try_fingerprint(&backup)? != before {
             return Err("无法保留原配置。".to_string());
@@ -232,7 +275,8 @@ pub fn import_legacy(source: &Path, target: &Path) -> Result<Option<String>, Str
 
     if !prior.is_empty() && prior != old {
         if marker.exists()
-            && fs::read_to_string(&marker)
+            && read_ini(&marker)
+                .and_then(|b| String::from_utf8(b).map_err(|_| ErrorKind::InvalidData.into()))
                 .map(|s| s == old)
                 .unwrap_or(false)
         {
@@ -242,7 +286,8 @@ pub fn import_legacy(source: &Path, target: &Path) -> Result<Option<String>, Str
     }
     if prior == old
         && marker.exists()
-        && fs::read_to_string(&marker)
+        && read_ini(&marker)
+            .and_then(|b| String::from_utf8(b).map_err(|_| ErrorKind::InvalidData.into()))
             .map(|s| s == old)
             .unwrap_or(false)
     {
@@ -256,7 +301,10 @@ pub fn import_legacy(source: &Path, target: &Path) -> Result<Option<String>, Str
         let stage = PathBuf::from(format!("{}.{}.tmp", target.display(), random_hex_id(32)));
         let copy_res = (|| -> Result<(), String> {
             fs::copy(source, &stage).map_err(|e| format_io_error(&e))?;
-            if try_fingerprint(&stage)? != old || try_fingerprint(source)? != old {
+            if !valid_ini(&read_ini(&stage).map_err(|e| format_io_error(&e))?)
+                || try_fingerprint(&stage)? != old
+                || try_fingerprint(source)? != old
+            {
                 return Err("迁移期间配置已改变。".to_string());
             }
             move_file_no_overwrite(&stage, target).map_err(|e| format_io_error(&e))?;
@@ -295,12 +343,225 @@ pub enum InteractiveLoadError {
     Io(String),
 }
 
+// Opaque shared INI fields: recognise valid data without enabling standard-edition features.
+fn has_shared_extension(extra: &str) -> bool {
+    let mut seen = 0u16;
+    for line in extra.lines().rev() {
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        let v = v.trim();
+        let key = k.trim().to_ascii_lowercase();
+        let (index, valid) = match key.as_str() {
+            "unlockmultiinstance" => (
+                0,
+                v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("false"),
+            ),
+            "multiinstancecount" => (1, v.parse::<u32>().is_ok_and(|n| (1..=10).contains(&n))),
+            _ => {
+                let Some(idx) = key
+                    .strip_prefix("instancefps")
+                    .filter(|s| s.len() <= 2 && !s.starts_with(['0', '+']))
+                    .and_then(|s| s.parse::<u32>().ok())
+                    .filter(|n| (1..=10).contains(n))
+                else {
+                    continue;
+                };
+                (
+                    idx + 1,
+                    v.bytes().all(|b| b.is_ascii_digit())
+                        && v.parse::<i32>().is_ok_and(AppConfig::is_valid_fps),
+                )
+            }
+        };
+        let mask = 1 << index;
+        if seen & mask == 0 && valid {
+            return true;
+        }
+        seen |= mask;
+    }
+    false
+}
+fn valid_ini(bytes: &[u8]) -> bool {
+    if bytes.len() as u64 > MAX_INI || bytes.contains(&0) {
+        return false;
+    }
+    std::str::from_utf8(bytes).is_ok_and(|s| {
+        let (parsed, invalid, known) = AppConfig::parse_ini(s.trim_start_matches('\u{feff}'));
+        !invalid && (known > 0 || has_shared_extension(&parsed.extra))
+    })
+}
+fn validate_before_commit(cfg: &mut AppConfig, path: &Path, data: &[u8]) -> Result<(), String> {
+    if valid_ini(data) {
+        return Ok(());
+    }
+    cfg.last_save_outcome = SaveOutcome::NotWritten;
+    let draft = PathBuf::from(format!("{}.{}.draft", path.display(), random_hex_id(16)));
+    if try_write_copy(&draft, data) {
+        cfg.last_conflict_draft_path = Some(draft.to_string_lossy().into_owned());
+        return Err("配置超限或无法重读，原件未更改，编辑已保留为草稿。".into());
+    }
+    Err("配置超限或无法重读，原件未更改，草稿未能写入。".into())
+}
+
+const USE_BACKUP: &str = "配置损坏。选择“是”恢复已验证备份，选择“否”查看其他选项。";
+const USE_DEFAULT: &str = "保留损坏原件并以默认配置启动？选择“否”安全退出。";
+const NO_BACKUP: &str =
+    "配置损坏，未找到可读取且通过校验的备份。保留原件并以默认配置启动？选择“否”安全退出。";
+fn newest_backup(path: &Path) -> Option<Vec<u8>> {
+    use std::os::windows::fs::MetadataExt;
+    let prefix = format!("{}.", path.file_name()?.to_str()?);
+    fs::read_dir(path.parent()?)
+        .ok()?
+        .flatten()
+        .filter_map(|item| {
+            let name = item.file_name();
+            let name = name.to_str()?;
+            if !name.starts_with(&prefix) || !name.ends_with(".bak") {
+                return None;
+            }
+            let meta = item.metadata().ok()?;
+            if !meta.is_file() || meta.file_attributes() & 0x400 != 0 {
+                return None;
+            }
+            let data = read_ini(&item.path()).ok()?;
+            if !valid_ini(&data) {
+                return None;
+            }
+            Some((meta.modified().ok()?, data))
+        })
+        .max_by_key(|(date, _)| *date)
+        .map(|(_, b)| b)
+}
+// The fixed pending name is owned under the same per-file lock as normal saves.
+// If another writer won the race, archive our original and never replace their file.
+fn settle_recovery(path: &Path, pending: &Path) -> std::io::Result<()> {
+    use std::os::windows::fs::MetadataExt;
+    let meta = fs::symlink_metadata(pending)?;
+    if !meta.is_file() || meta.file_attributes() & 0x400 != 0 {
+        return Err(ErrorKind::InvalidData.into());
+    }
+    if path.try_exists()? {
+        move_file_no_overwrite(
+            pending,
+            &PathBuf::from(format!("{}.{}.damaged", path.display(), random_hex_id(16))),
+        )
+    } else {
+        move_file_no_overwrite(pending, path)
+    }
+}
+fn finish_recovery(
+    path: &Path,
+    stage: &Path,
+    pending: &Path,
+    original: &str,
+) -> std::io::Result<()> {
+    move_file_no_overwrite(path, pending)?;
+    let result = match sha256_file_hex_dashed(pending) {
+        Ok(hash) if hash == original => move_file_no_overwrite(stage, path),
+        _ => Err(ErrorKind::InvalidData.into()),
+    };
+    settle_recovery(path, pending)?;
+    result
+}
+fn recover_if_corrupt(
+    path: &Path,
+    ask: &mut impl FnMut(&str) -> bool,
+) -> Result<bool, InteractiveLoadError> {
+    use std::os::windows::fs::MetadataExt;
+    let io = |e: std::io::Error| InteractiveLoadError::Io(format_io_error(&e));
+    let pending = PathBuf::from(format!("{}.recover", path.display()));
+    let interrupted = |e| {
+        InteractiveLoadError::Io(format!(
+            "配置恢复中断，请检查 config.ini.recover。{}",
+            format_io_error(&e)
+        ))
+    };
+    if pending.try_exists().map_err(io)? {
+        let _lock = open_lock_file(path).map_err(io)?;
+        if pending.try_exists().map_err(io)? {
+            settle_recovery(path, &pending).map_err(interrupted)?;
+        }
+    }
+    let corrupt = match read_ini(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(e) if e.kind() == ErrorKind::InvalidData => true,
+        Err(e) => return Err(io(e)),
+        Ok(bytes) => std::str::from_utf8(&bytes).map_or(true, |s| {
+            let (parsed, _, known) = AppConfig::parse_ini(s.trim_start_matches('\u{feff}'));
+            bytes.contains(&0)
+                || (known == 0 && !s.trim().is_empty() && !has_shared_extension(&parsed.extra))
+        }),
+    };
+    if !corrupt {
+        return Ok(false);
+    }
+    let changed = || InteractiveLoadError::Io("配置在恢复期间发生变化，已停止操作。".into());
+    if fs::symlink_metadata(path).map_err(io)?.file_attributes() & 0x400 != 0 {
+        return Err(changed());
+    }
+    let original = sha256_file_hex_dashed(path).map_err(io)?;
+    // Re-evaluate under a known revision so a fixed file is never reset after the dialog.
+    if let Ok(bytes) = read_ini(path)
+        && (valid_ini(&bytes) || fingerprint_bytes(&bytes) != original)
+    {
+        return Err(changed());
+    }
+    let backup = newest_backup(path);
+    let question = if backup.is_some() {
+        USE_DEFAULT
+    } else {
+        NO_BACKUP
+    };
+    let payload = if let Some(copy) = backup.filter(|_| ask(USE_BACKUP)) {
+        copy
+    } else if ask(question) {
+        AppConfig::default().serialize_to_ini().into_bytes()
+    } else {
+        return Err(InteractiveLoadError::Cancelled);
+    };
+    if !valid_ini(&payload) {
+        return Err(changed());
+    }
+    let _lock = open_lock_file(path).map_err(io)?;
+    let stage = PathBuf::from(format!("{}.{}.tmp", path.display(), random_hex_id(16)));
+
+    write_atomic_new(&stage, &payload).map_err(io)?;
+    let result = (|| {
+        if read_ini(&stage).map_err(io)? != payload
+            || sha256_file_hex_dashed(path).map_err(io)? != original
+        {
+            return Err(changed());
+        }
+        finish_recovery(path, &stage, &pending, &original).map_err(|e| {
+            if pending.exists() {
+                interrupted(e)
+            } else {
+                io(e)
+            }
+        })?;
+        if read_ini(path).map_err(io)? != payload {
+            return Err(changed());
+        }
+        Ok(true)
+    })();
+    let _ = fs::remove_file(&stage);
+    result
+}
+
 pub fn load_interactive<F>(
-    prefer_shared: F,
+    mut prefer_shared: F,
 ) -> Result<(AppConfig, Option<String>), InteractiveLoadError>
 where
-    F: FnOnce(&str) -> bool,
+    F: FnMut(&str) -> bool,
 {
+    let local = lifetime::local_app_data_config_path()
+        .map_err(|e| InteractiveLoadError::Io(format_io_error(&e)))?;
+    if recover_if_corrupt(&local, &mut prefer_shared)? {
+        set_active_config_file_path(local.clone());
+        let (cfg, _) = open_shared(&local).map_err(InteractiveLoadError::Io)?;
+        return Ok((cfg, Some("原件已另存为 .damaged 文件。".into())));
+    }
     match load_shared() {
         Ok(res) => Ok(res),
         Err(err_msg) => {
@@ -344,10 +605,13 @@ fn describe_active_config(path: &Path) -> String {
     if fp.is_empty() {
         return "missing".to_string();
     }
-    let Ok(bytes) = fs::read(path) else {
+    let Ok(bytes) = read_ini(path) else {
         return "unreadable".to_string();
     };
-    let text = String::from_utf8_lossy(&bytes);
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        return "UTF-8 无效，原件已保留。".into();
+    };
+    let text = text.trim_start_matches('\u{feff}');
     for raw in text.lines() {
         let line = raw.trim();
         let bytes = line.as_bytes();
@@ -683,12 +947,16 @@ pub fn save_shared(cfg: &mut AppConfig, path: &Path) -> Result<(), String> {
 
     let serialized = cfg.serialize_to_ini();
     let stage_bytes = serialized.as_bytes();
+    validate_before_commit(cfg, path, stage_bytes)?;
     let stage_hash = fingerprint_bytes(stage_bytes);
     let stage = PathBuf::from(format!("{}.{}.tmp", path.display(), random_hex_id(32)));
 
     let res = (|| -> Result<(), String> {
         write_atomic_new(&stage, stage_bytes)
             .map_err(|e| format!("保存共享配置失败：{}", format_io_error(&e)))?;
+        if read_ini(&stage).map_err(|e| format_io_error(&e))? != stage_bytes {
+            return Err("配置暂存核验失败，原件未更改。".into());
+        }
         let recheck = try_fingerprint(path).map_err(|e| format!("保存共享配置失败：{e}"))?;
         if cfg.revision.as_deref() != Some(recheck.as_str()) {
             return Err("写入期间共享配置已变化，未覆盖。".to_string());
@@ -746,11 +1014,19 @@ pub fn save_shared(cfg: &mut AppConfig, path: &Path) -> Result<(), String> {
 }
 
 pub fn save_standalone(cfg: &mut AppConfig, path: &Path) -> Result<(), String> {
+    if cfg.write_blocked {
+        return Err(cfg
+            .write_blocked_reason
+            .clone()
+            .unwrap_or_else(|| "原始配置未能完整读取，已暂停保存。".to_string()));
+    }
     let path_str = path.to_string_lossy();
     if path_str.trim().is_empty() || !is_safe_path_string(&path_str) {
         return Err("配置文件路径为空或无效。".to_string());
     }
+    cfg.reset_save_result();
     let content = cfg.serialize_to_ini();
+    validate_before_commit(cfg, path, content.as_bytes())?;
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|e| format!("保存配置失败：{}", format_io_error(&e)))?;
     }
@@ -761,7 +1037,10 @@ pub fn save_standalone(cfg: &mut AppConfig, path: &Path) -> Result<(), String> {
     let res = (|| -> Result<(), String> {
         write_atomic_new(&temp, content.as_bytes())
             .map_err(|e| format!("保存配置失败：{}", format_io_error(&e)))?;
-        if path.exists() {
+        if read_ini(&temp).map_err(|e| format_io_error(&e))? != content.as_bytes() {
+            return Err("配置暂存核验失败，原件未更改。".into());
+        }
+        if path.try_exists().map_err(|e| format_io_error(&e))? {
             match win32_replace_file(&temp, path, Some(&backup)) {
                 Ok(()) => {
                     delete_backup = true;
@@ -823,6 +1102,7 @@ pub fn save_options(owner: &mut AppConfig, draft: &mut AppConfig) -> Result<(), 
     owner.auto_close = draft.auto_close;
     owner.reduce_background = draft.reduce_background;
     owner.background_fps = draft.background_fps;
+    owner.fps_agent = draft.fps_agent;
     Ok(())
 }
 
@@ -882,7 +1162,194 @@ pub fn matches_existing_copy(cfg: &AppConfig, existing_path: &str) -> Option<(bo
         return None;
     }
     let name = file_name_str(p);
-    let expected = fingerprint_bytes(cfg.serialize_to_ini_immutable().as_bytes());
-    let actual = fingerprint_file(p).ok()?;
-    Some((actual == expected, name))
+    Some((
+        copy_matches(p, cfg.serialize_to_ini_immutable().as_bytes()).ok()?,
+        name,
+    ))
+}
+
+#[cfg(test)]
+mod v2_config {
+    use super::*;
+    #[test]
+    fn v3_extension_only_should_load() {
+        let root = std::env::temp_dir().join(random_hex_id(16));
+        fs::create_dir(&root).unwrap();
+        let p = root.join("config.ini");
+        let ext = "UnlockMultiInstance=True\nMultiInstanceCount=2\nInstanceFps2=144\n";
+        for (i, text) in [
+            ext,
+            &format!("TargetFps=120\n{ext}"),
+            "InstanceFps10=1",
+            "InstanceFps2=144",
+            "multiinstancecount=10",
+        ]
+        .iter()
+        .enumerate()
+        {
+            fs::write(&p, text).unwrap();
+            assert!(valid_ini(text.as_bytes()));
+            assert!(!recover_if_corrupt(&p, &mut |_| panic!("unexpected prompt")).unwrap());
+            assert!(open_shared(&p).unwrap().1.is_none());
+            let migrated = root.join(format!("shared{i}.ini"));
+            import_legacy(&p, &migrated).unwrap();
+            assert_eq!(fs::read_to_string(migrated).unwrap(), *text);
+            fs::write(root.join("config.ini.good.bak"), text).unwrap();
+            assert_eq!(newest_backup(&p).unwrap(), text.as_bytes());
+        }
+        for bad in [
+            ";comment",
+            "Future=200",
+            "InstanceFps2=1\nInstanceFps2=0",
+            "InstanceFps11=1",
+            "MultiInstanceCount=11",
+            "UnlockMultiInstance=bad",
+            "InstanceFps1=144\0",
+        ] {
+            fs::write(&p, bad).unwrap();
+            assert!(!valid_ini(bad.as_bytes()), "{bad}");
+            assert!(matches!(
+                recover_if_corrupt(&p, &mut |_| false),
+                Err(InteractiveLoadError::Cancelled)
+            ));
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn v3_interrupted_recovery() {
+        let root = std::env::temp_dir().join(random_hex_id(16));
+        fs::create_dir(&root).unwrap();
+        let p = root.join("config.ini");
+        let pending = root.join("config.ini.recover");
+        let bad = [0xff, 0, 2];
+        fs::write(&p, bad).unwrap();
+        assert!(
+            finish_recovery(
+                &p,
+                &root.join("missing"),
+                &pending,
+                &fingerprint_bytes(&bad)
+            )
+            .is_err()
+        );
+        assert_eq!(fs::read(&p).unwrap(), bad);
+        move_file_no_overwrite(&p, &pending).unwrap();
+        let held = OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&pending)
+            .unwrap();
+        assert!(matches!(
+            recover_if_corrupt(&p, &mut |_| panic!()),
+            Err(InteractiveLoadError::Io(_))
+        ));
+        drop(held);
+        assert!(matches!(
+            recover_if_corrupt(&p, &mut |_| false),
+            Err(InteractiveLoadError::Cancelled)
+        ));
+        assert_eq!(fs::read(&p).unwrap(), bad);
+        move_file_no_overwrite(&p, &pending).unwrap();
+        fs::write(&p, "TargetFps=187").unwrap();
+        assert!(!recover_if_corrupt(&p, &mut |_| panic!()).unwrap());
+        assert_eq!(fs::read_to_string(&p).unwrap(), "TargetFps=187");
+        assert!(
+            fs::read_dir(&root).unwrap().flatten().any(|e| e
+                .path()
+                .extension()
+                .is_some_and(|x| x == "damaged")
+                && fs::read(e.path()).unwrap() == bad)
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn v2_recovery_cases() {
+        let root = std::env::temp_dir().join(format!("pp-rec-{}", random_hex_id(16)));
+        fs::create_dir(&root).unwrap();
+        let path = root.join("config.ini");
+        for size in [MAX_INI - 1, MAX_INI, MAX_INI + 1] {
+            let mut buf = b"TargetFps=240\nFuture=".to_vec();
+            buf.resize(size as usize, b'a');
+            fs::write(&path, &buf).unwrap();
+            assert_eq!(read_ini(&path).is_ok(), size <= MAX_INI);
+            assert_eq!(valid_ini(&buf), size <= MAX_INI);
+        }
+        for bad in [
+            vec![0xff, 0xfe],
+            b"unparsable".to_vec(),
+            vec![b'x'; MAX_INI as usize + 1],
+        ] {
+            fs::write(&path, &bad).unwrap();
+            assert!(matches!(
+                recover_if_corrupt(&path, &mut |_| false),
+                Err(InteractiveLoadError::Cancelled)
+            ));
+            assert_eq!(fs::read(&path).unwrap(), bad);
+            assert!(recover_if_corrupt(&path, &mut |_| true).unwrap());
+            assert!(valid_ini(&read_ini(&path).unwrap()));
+            assert!(
+                fs::read_dir(&root).unwrap().flatten().any(|x| x
+                    .path()
+                    .extension()
+                    .is_some_and(|e| e == "damaged")
+                    && fs::read(x.path()).unwrap() == bad)
+            );
+        }
+        let backup = "\u{feff}TargetFps=360\nFuture=中文\n";
+        fs::write(root.join("config.ini.bak"), backup).unwrap();
+        fs::write(&path, [255]).unwrap();
+        assert!(recover_if_corrupt(&path, &mut |q| q == USE_BACKUP).unwrap());
+        assert_eq!(fs::read(&path).unwrap(), backup.as_bytes());
+        fs::write(&path, [255]).unwrap();
+        assert!(
+            recover_if_corrupt(&path, &mut |_| {
+                fs::write(&path, backup).unwrap();
+                true
+            })
+            .is_err()
+        );
+        assert_eq!(fs::read(&path).unwrap(), backup.as_bytes());
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn v2_exact_limit_must_not_commit_unreadable_bytes() {
+        for standalone in [false, true] {
+            let path = std::env::temp_dir().join(format!("pp-limit-{}.ini", random_hex_id(16)));
+            let mut buf = b"TargetFps=120\nFuture=".to_vec();
+            buf.resize(MAX_INI as usize, b'x');
+            fs::write(&path, &buf).unwrap();
+            let mut c = open_shared(&path).unwrap().0;
+            c.target_fps = 240;
+            let result = if standalone {
+                save_standalone(&mut c, &path)
+            } else {
+                save_shared(&mut c, &path)
+            };
+            let after = fs::read(&path).unwrap();
+            println!(
+                "standalone={standalone} input={} after={} rejected={} readable={}",
+                buf.len(),
+                after.len(),
+                result.is_err(),
+                read_ini(&path).is_ok()
+            );
+            fs::remove_file(&path).unwrap();
+            assert!(result.is_err() && after == buf);
+            let draft = c
+                .last_conflict_draft_path
+                .as_ref()
+                .expect("oversize draft lost");
+            let copy = fs::read(draft).unwrap();
+            assert!(copy.len() > MAX_INI as usize);
+            assert!(
+                copy.windows(14).any(|w| w == b"TargetFps=240\r")
+                    || copy.windows(14).any(|w| w == b"TargetFps=240\n")
+            );
+            assert!(copy.windows(7).any(|w| w == b"Future="));
+            assert!(matches_existing_copy(&c, draft).unwrap().0);
+            assert!(!try_write_copy(Path::new(draft), b"collision"));
+            assert_eq!(fs::read(draft).unwrap(), copy);
+            fs::remove_file(draft).unwrap();
+        }
+    }
 }

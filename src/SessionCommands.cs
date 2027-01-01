@@ -35,8 +35,8 @@ namespace PetitPlanetFpsUnlocker
         internal Func<string> PathText = null, Arguments = null;
         internal Action<string,bool,bool> Status = null;
         internal Action<EngineState> Refresh = null;
-        internal Action Pause = null, Commit = null, Save = null, Hide = null, Restore = null;
-        internal Func<bool> CanSubmit = null;
+        internal Action Pause = null, Save = null, Hide = null, Restore = null;
+        internal Func<bool> Commit = null, CanSubmit = null;
         internal Action Changed = null;
         internal bool Closing { get; private set; }
         internal bool Stopping { get; private set; }
@@ -46,6 +46,65 @@ namespace PetitPlanetFpsUnlocker
 
         private bool stopAttempted;
         private bool rollbackUnconfirmed;
+        private string shutdownRecovery;
+        private string stopDetails;
+        private string stopSummary;
+        private const int ShutdownBudgetMs=7000;
+
+        internal enum StopRowStatus { Stopped, GenerationChanged, Unknown, CleanupPending, DisplayRestoreFailed, Skipped }
+
+        // Pure classification of one row after a generation-bound stop attempt. Read failure and
+        // generation change always win; an untouched newer generation is never reported as stopped.
+        internal static StopRowStatus ClassifyStopRow(in Snapshot after, long generation,
+            bool readFailed, bool cleanupIncomplete, bool displayRecoveryFailed)
+        {
+            if (readFailed) return StopRowStatus.Unknown;
+            if (generation <= 0 || after.SessionGeneration != generation) return StopRowStatus.GenerationChanged;
+            if (cleanupIncomplete || IsOccupied(in after) || after.State == EngineState.MonitoringError)
+                return StopRowStatus.CleanupPending;
+            if (displayRecoveryFailed) return StopRowStatus.DisplayRestoreFailed;
+            return StopRowStatus.Stopped;
+        }
+
+        internal static string DescribeStopRow(int number, StopRowStatus status, uint restore)
+        {
+            string restoreText = Localization.T(restore == 1 ? "前台目标已核验" : restore == 2 ? "无法安全恢复帧率" : "帧率未核验");
+            return status switch
+            {
+                StopRowStatus.Stopped => Label(number) + Localization.T("已停止管理，游戏将继续运行。") + " · " + restoreText,
+                StopRowStatus.GenerationChanged => Label(number) + Localization.T("会话已换代，未执行停止，未操作新会话。"),
+                StopRowStatus.Unknown => Label(number) + Localization.T("状态读取失败，未执行停止。"),
+                StopRowStatus.Skipped => "",
+                StopRowStatus.CleanupPending => Label(number) + Localization.T("后台清理尚未完成，当前会话仍占用。"),
+                StopRowStatus.DisplayRestoreFailed => Label(number) + Localization.T("已停止管理，但显示恢复失败，请核对显示设置。") + " · " + restoreText,
+                _ => Label(number) + Localization.T("会话已换代，未执行停止，未操作新会话。")
+            };
+        }
+
+        internal static string DescribeStopSummary(StopRowStatus[] statuses)
+        {
+            int stopped = 0, changed = 0, unknown = 0, pending = 0, display = 0;
+            foreach (var s in statuses)
+            {
+                switch (s)
+                {
+                    case StopRowStatus.Stopped: stopped++; break;
+                    case StopRowStatus.GenerationChanged: changed++; break;
+                    case StopRowStatus.Unknown: unknown++; break;
+                    case StopRowStatus.CleanupPending: pending++; break;
+                    case StopRowStatus.DisplayRestoreFailed: display++; break;
+                    case StopRowStatus.Skipped: break;
+                }
+            }
+            var parts = new List<string>();
+            if (stopped > 0) parts.Add(string.Format(Localization.T("已停止管理 {0} 个"), stopped));
+            if (changed > 0) parts.Add(string.Format(Localization.T("代次变化 {0} 个"), changed));
+            if (unknown > 0) parts.Add(string.Format(Localization.T("状态未知 {0} 个"), unknown));
+            if (pending > 0) parts.Add(string.Format(Localization.T("后台清理未完 {0} 个"), pending));
+            if (display > 0) parts.Add(string.Format(Localization.T("显示恢复失败 {0} 个"), display));
+            return parts.Count == 0 ? Localization.T("没有需要停止的实例。") : string.Join("；", parts) + "。";
+        }
+
         private bool StopForExit()
         {
             if (AppLifetime.Offline && !stopAttempted)
@@ -57,8 +116,98 @@ namespace PetitPlanetFpsUnlocker
                     case "throw": throw new InvalidOperationException("模拟清理异常");
                 }
             }
-            bool ok = _engine.StopMonitoring();
-            foreach (var extra in ExtraEngines) ok &= extra.StopMonitoring();
+            var engines=new List<FpsUnlockerEngine>{_engine};
+            engines.AddRange(ExtraEngines);
+            int count=engines.Count;
+            var details=new string[count];
+            var problems=new string[count];
+            var statuses=new StopRowStatus[count];
+            var relevant=new bool[count];
+            var unresolved=new bool[count];
+            var tasks=engines.ConvertAll(engine=>Task.Factory.StartNew(()=>{
+                int i=engines.IndexOf(engine);
+                Snapshot before;
+                try { before=engine.CaptureStatus(); }
+                catch(Exception ex)
+                {
+                    unresolved[i]=true;
+                    statuses[i]=StopRowStatus.Unknown;
+                    details[i]=DescribeStopRow(i+1,StopRowStatus.Unknown,0);
+                    problems[i]=ex.Message;
+                    DiagLogger.LogException("Session","BatchStopCapture",ex);
+                    return;
+                }
+                long generation=before.SessionGeneration;
+                bool occupied=IsOccupied(in before);
+                relevant[i]=occupied;
+                if(!occupied) { statuses[i]=StopRowStatus.Skipped; return; }
+                bool stopped=true, matched=true;
+                string warning=null;
+                try
+                {
+                    if(before.State==EngineState.MonitoringError && !HasLiveSession(in before))
+                    {
+                        // Keep the game running; generation-bound native call refuses newer sessions.
+                        stopped=engine.EndFailedManagement(generation,out _);
+                    }
+                    else
+                    {
+                        stopped=engine.StopMonitoring(generation,out warning,out matched);
+                    }
+                }
+                catch(Exception ex)
+                {
+                    stopped=false;
+                    warning=ex.Message;
+                    DiagLogger.LogException("Session","BatchStop",ex);
+                }
+                Snapshot after=before;
+                bool readFailed=false;
+                try { after=engine.CaptureStatus(); }
+                catch(Exception ex)
+                {
+                    readFailed=true;
+                    warning=ex.Message;
+                    DiagLogger.LogException("Session","BatchStopFinal",ex);
+                }
+                bool displayFailed=!readFailed && after.SessionGeneration==generation && engine.HasRecoveryFailure(generation);
+                uint restore=0;
+                if(!readFailed && after.SessionGeneration==generation)
+                {
+                    try { restore=engine.Restoration(generation); } catch(NativeStateReadException){ readFailed=true; }
+                }
+                bool cleanupIncomplete=!matched || !stopped;
+                var status=ClassifyStopRow(in after,generation,readFailed,cleanupIncomplete,displayFailed);
+                // Re-check occupancy when native matched but a concurrent state change left the row occupied.
+                if(status==StopRowStatus.Stopped && IsOccupied(in after)) status=StopRowStatus.CleanupPending;
+                statuses[i]=status;
+                details[i]=DescribeStopRow(i+1,status,restore);
+                if(!string.IsNullOrEmpty(warning)) problems[i]=warning;
+                else if(displayFailed) problems[i]=Localization.T("显示恢复失败，请核对显示设置。");
+            },CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default));
+            try { Task.WhenAll(tasks).GetAwaiter().GetResult(); }
+            catch(Exception ex)
+            {
+                // Individual rows catch their own failures; defensive fallback keeps other results visible.
+                DiagLogger.LogException("Session","BatchStopJoin",ex);
+                for(int i=0;i<count;i++)
+                {
+                    if(statuses[i]==StopRowStatus.Stopped)
+                    {
+                        try { if(IsOccupied(engines[i].CaptureStatus())) statuses[i]=StopRowStatus.CleanupPending; }
+                        catch(Exception rowEx){ statuses[i]=StopRowStatus.Unknown; DiagLogger.LogException("Session","BatchStopRecheck",rowEx); }
+                    }
+                }
+            }
+            bool ok=true;
+            for(int i=0;i<count;i++)
+            {
+                if((relevant[i] || unresolved[i]) &&
+                   statuses[i] is not (StopRowStatus.Stopped or StopRowStatus.Skipped)) ok=false;
+            }
+            shutdownRecovery=string.Join("\n",Array.FindAll(problems,s=>!string.IsNullOrEmpty(s)));
+            stopDetails=string.Join("\n",Array.FindAll(details,s=>!string.IsNullOrEmpty(s)));
+            stopSummary=DescribeStopSummary(statuses);
             return ok;
         }
 
@@ -66,11 +215,11 @@ namespace PetitPlanetFpsUnlocker
         {
             if (Closing || Stopping) return false;
             Closing = true;
-            Cancel();
-            NotifyChanged();
             try
             {
-                if (!await UiContract.DrainAsync(() => Stopping || Pending, 5000))
+                Cancel();
+                NotifyChanged();
+                if (!await UiContract.DrainAsync(() => Stopping || Pending, ShutdownBudgetMs))
                 {
                     UpdateStatus("取消操作超时，仍在等待清理。请稍后再次退出。", true, false);
                     Closing = false;
@@ -90,6 +239,11 @@ namespace PetitPlanetFpsUnlocker
                     Closing = false;
                     NotifyChanged();
                     return false;
+                }
+                if(!string.IsNullOrEmpty(stopDetails)) DiagLogger.LogWarning("Session",stopDetails);
+                if(!string.IsNullOrEmpty(shutdownRecovery) && !Confirm(Localization.T("退出程序"),shutdownRecovery+"\n"+Localization.T("保留恢复记录并退出？")))
+                {
+                    Closing=false; NotifyChanged(); return false;
                 }
                 // Lite raises FormClosed while GameExited is still observable, then disposes the stopped engine.
                 if (disposeAfterStop) await Task.Run(() => _engine.Dispose());
@@ -230,7 +384,55 @@ namespace PetitPlanetFpsUnlocker
                 Confirmed, Failed, Pending, Requested);
         }
 
-        internal readonly record struct OwnedSession(FpsUnlockerEngine Engine, long Generation);
+        internal readonly record struct OwnedSession(FpsUnlockerEngine Engine, long Generation,int Number=1);
+        internal static bool Verified(Snapshot s,long generation) =>
+            generation>0 && s.SessionGeneration==generation && s.State==EngineState.Monitoring && s.EffectiveFps>0;
+        internal static string Classify(Snapshot s,long generation) =>
+            s.SessionGeneration!=generation || generation<=0 ? "状态待确认" :
+            Verified(s,generation) ? "保留运行" : s.State==EngineState.GameExited ? "已回收" : "未完成核验";
+        internal static CloseSummary FinalStates(List<OwnedSession> batch,List<OwnedSession> incomplete,
+            CloseResult[] outcomes,string[] rows,Func<OwnedSession,Snapshot> read)
+        {
+            CloseSummary summary=default;
+            foreach(var s in batch){
+                int j=incomplete.IndexOf(s);
+                string state;
+                try { state=Classify(read(s),s.Generation); }
+                catch(NativeStateReadException){ state="状态待确认"; }
+                if(state=="状态待确认") summary.Add(CloseResult.Unknown);
+                else if(j>=0){
+                    if(state=="已回收") summary.Add(CloseResult.Confirmed);
+                    else {
+                        summary.Add(outcomes[j]==CloseResult.Confirmed?CloseResult.Unknown:outcomes[j]);
+                        state="未完成核验，回收待确认";
+                    }
+                }
+                else if(state=="已回收") state="自行退出";
+                else if(state!="保留运行") summary.Add(CloseResult.Unknown);
+                rows[s.Number-1]=state;
+            }
+            return summary;
+        }
+        internal static string Label(int n)=>string.Format(Localization.T("实例 {0}："),n);
+        internal static string[] Plan(int count,int attempted,bool cancelled) {
+            var rows=new string[count];
+            Array.Fill(rows,"未尝试");
+            if(attempted>=0 && attempted<count) rows[attempted]=cancelled?"已取消":"启动失败";
+            return rows;
+        }
+        internal static string DescribeRows(string[] rows) {
+            var lines=new string[rows.Length];
+            for(int i=0;i<rows.Length;i++) lines[i]=Label(i+1)+Localization.T(rows[i]);
+            return string.Join("\n",lines);
+        }
+        internal static Task<CloseResult[]> CloseTogether(List<OwnedSession> sessions,Func<OwnedSession,CloseResult> close) =>
+            Task.WhenAll(sessions.ConvertAll(s=>Task.Factory.StartNew(()=>{
+                try{return close(s);}
+                catch(Exception ex){DiagLogger.LogException("Session","Close",ex);return CloseResult.Unknown;}
+            },CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default)));
+        internal static bool MayAskForce(CloseResult result,Snapshot s,long generation) =>
+            result==CloseResult.Requested && generation>0 && s.SessionGeneration==generation && IsOccupied(s);
+
 
         internal static CloseSummary Settle(List<OwnedSession> sessions, Func<OwnedSession, CloseResult> close)
         {
@@ -246,9 +448,6 @@ namespace PetitPlanetFpsUnlocker
             }
             return summary;
         }
-
-        private static Task<CloseSummary> SettleAsync(List<OwnedSession> sessions) =>
-            Task.Run(() => Settle(sessions, s => s.Engine.CloseSession(s.Generation)));
 
         internal Task<CloseSummary> CloseInstanceAsync(int index) =>
             (uint)index >= InstanceCount ? Task.FromResult(default(CloseSummary)) : CloseAsync(index);
@@ -268,17 +467,46 @@ namespace PetitPlanetFpsUnlocker
                     if (index.HasValue && index.Value != i) continue;
                     var engine = EngineAt(i);
                     var s = engine.CaptureStatus();
-                    if (IsOccupied(s)) sessions.Add(new(engine, s.SessionGeneration));
+                    if (IsOccupied(s)) sessions.Add(new(engine, s.SessionGeneration,i+1));
                 }
-                var summary = await SettleAsync(sessions);
+                if (sessions.Count==0) return default;
+                if (!index.HasValue && !Confirm(Localization.T("关闭全部实例"),
+                    string.Format(Localization.T("请求关闭本工具启动的全部 {0} 个实例？"),sessions.Count))) return default;
+                var normal=await CloseTogether(sessions,s=>s.Engine.CloseSession(s.Generation));
+                CloseSummary summary=default;
+                var report=new List<string>();
+                for(int j=0;j<sessions.Count;j++)
+                {
+                    var s=sessions[j];
+                    int number=s.Number;
+                    var outcome=normal[j];
+                    bool cancelled=false;
+                    if(outcome==CloseResult.Requested)
+                    {
+                        bool force=false;
+                        try{
+                            var snap=s.Engine.CaptureStatus();
+                            if(snap.SessionGeneration!=s.Generation) outcome=CloseResult.Unknown;
+                            else if(snap.State==EngineState.GameExited) outcome=CloseResult.Confirmed;
+                            else if(!ClosedUi && !Closing && MayAskForce(outcome,snap,s.Generation)){
+                                force=Confirm(Localization.T("强制结束"),string.Format(Localization.T("实例 {0} 未退出。强制结束可能丢失未保存的内容，确定继续？"),number));
+                                if(force) outcome=await Task.Run(()=>s.Engine.CloseSession(s.Generation,true));
+                                else cancelled=true;
+                            }else outcome=CloseResult.Unknown;
+                        }catch(NativeStateReadException){outcome=CloseResult.Unknown;}
+                        finally {if(!force)s.Engine.DeclineForce(s.Generation);}
+                    }
+                    summary.Add(outcome);
+                    report.Add(Label(number)+Localization.T(cancelled?"已取消强制结束":outcome switch {
+                        CloseResult.Confirmed=>"已退出。",CloseResult.Failed=>"关闭未送达或未完成",_=>"状态待确认"}));
+                }
+                if(report.Count!=0 && !ClosedUi) Notify(Localization.T("关闭游戏"),string.Join("\n",report));
                 closeSucceeded = summary.Failed == 0 && summary.Pending == 0;
                 return summary;
             }
             finally
             {
-                Stopping = false;
-                NotifyChanged();
-                if (!ClosedUi) StopCompleted?.Invoke(closeSucceeded);
+                CompleteStop(closeSucceeded);
             }
         }
 
@@ -295,11 +523,85 @@ namespace PetitPlanetFpsUnlocker
                 ExtraEngineCreated?.Invoke(ExtraEngines.Count, extra);
             }
         }
+        internal readonly bool[] PendingApply = new bool[10];
+        internal bool ApplySaved(int first,int end) =>
+            ApplySaved(first,end,PendingApply,i=>{
+                if(i<InstanceCount) EngineAt(i).TargetFps=_config.TargetFor(i,_config.TargetFps);
+            });
+
+        internal static bool ApplySaved(int first,int end,bool[] pending,Action<int> write)
+        {
+            bool ok=true;
+            for(int i=first;i<end;i++){
+                try { write(i); pending[i]=false; }
+                catch(NativeStateReadException ex){
+                    pending[i]=true;
+                    ok=false;
+                    DiagLogger.LogException("Session","ApplySaved",ex);
+                }
+            }
+            return ok;
+        }
+
+        internal void SyncTargets()
+        {
+            int global=_config.TargetFps;
+            var values=new int[InstanceCount];
+            var prior=new int[values.Length];
+            for(int i=0;i<values.Length;i++){
+                values[i]=_config.TargetFor(i,global);
+                prior[i]=EngineAt(i).TargetFps;
+            }
+            ApplyTargets(values,prior,(i,n)=>EngineAt(i).TargetFps=n);
+            Array.Clear(PendingApply);
+        }
+        internal static void ApplyTargets(int[] values,int[] prior,Action<int,int> write){
+            int i=0;
+            try{for(;i<values.Length;i++) write(i,values[i]);}
+            catch {
+                for(int j=i-1;j>=0;j--){
+                    try{write(j,prior[j]);}catch(NativeStateReadException ex){DiagLogger.LogException("Session","RestoreTarget",ex);}
+                }
+                throw;
+            }
+        }
+
+        internal bool CommitLaunch() => Commit() && (CanSubmit == null || CanSubmit());
+
+        internal void CompleteStop(bool success)
+        {
+            Stopping = false;
+            if (!ClosedUi) StopCompleted?.Invoke(success);
+            NotifyChanged();
+        }
+
+        internal async Task StopAllAsync()
+        {
+            if (Busy || Pending || _disposed) return;
+            Stopping=true;
+            bool success=false;
+            try {
+                NotifyChanged();
+                bool stopped=await Task.Run(StopForExit);
+                success=stopped && string.IsNullOrEmpty(shutdownRecovery);
+                if(!ClosedUi && !string.IsNullOrEmpty(stopDetails)) Notify(Localization.T("停止管理"),stopDetails);
+                if(!success)
+                {
+                    string summary=string.IsNullOrEmpty(stopSummary)?Localization.T("仍有实例未停止，游戏将继续运行。"):stopSummary;
+                    if(!string.IsNullOrEmpty(shutdownRecovery)) summary+="\n"+shutdownRecovery;
+                    UpdateStatus(summary,true,false);
+                }
+                else if(!ClosedUi) UpdateStatus("已停止管理，游戏将继续运行。",false,false);
+            }
+            finally { CompleteStop(success); }
+        }
         internal bool SetTarget(int value)
         {
             int target = AppConfig.ClampFps(value);
             if (target == _config.TargetFps) return false;
-            _engine.TargetFps = _config.TargetFps = target;
+            int previous=_config.TargetFps;
+            _config.TargetFps=target;
+            try{SyncTargets();}catch{_config.TargetFps=previous;throw;}
             return true;
         }
 
@@ -337,8 +639,9 @@ namespace PetitPlanetFpsUnlocker
             }
             foreach (var extra in ExtraEngines)
             {
-                ExtraEngineRemoving?.Invoke(extra);
-                try { extra.Dispose(); } catch { }
+                try { ExtraEngineRemoving?.Invoke(extra); }
+                catch(Exception ex){DiagLogger.LogException("Session","Detach",ex);}
+                try { extra.Dispose(); } catch(Exception ex){DiagLogger.LogException("Session","Dispose",ex);}
             }
             ExtraEngines.Clear();
             _suppressedAutoQuit.Clear();
@@ -362,7 +665,7 @@ namespace PetitPlanetFpsUnlocker
             () => string.Format(Localization.T("正在启动多开实例 {0}/{1}…"), index, count);
 
         internal static Func<string> RollbackStatus(string cause, CloseSummary summary) =>
-            () => Localization.T(cause) + " " + summary.Describe();
+            () => Localization.T(cause) + (summary.Confirmed+summary.Failed+summary.Pending==0?"":" "+summary.Describe());
 
         private void UpdateStatus(string message, bool isError, bool isWarning)
         {
@@ -434,10 +737,10 @@ namespace PetitPlanetFpsUnlocker
                 Stopping = true;
                 bool stopped = false;
                 string recoveryFailure = null;
-                NotifyChanged();
-                UpdateStatus("正在停止管理…", false, false);
                 try
                 {
+                    NotifyChanged();
+                    UpdateStatus("正在停止管理…", false, false);
                     stopped = await Task.Run(() => _engine.StopMonitoring(out recoveryFailure));
                     if (!ClosedUi)
                     {
@@ -452,9 +755,7 @@ namespace PetitPlanetFpsUnlocker
                 catch (Exception ex) { if (!ClosedUi) UpdateStatus(ex.Message, true, false); }
                 finally
                 {
-                    Stopping = false;
-                    NotifyChanged();
-                    if (!ClosedUi) StopCompleted?.Invoke(stopped && string.IsNullOrEmpty(recoveryFailure));
+                    CompleteStop(stopped && string.IsNullOrEmpty(recoveryFailure));
                 }
             }
             else Manual();
@@ -605,7 +906,16 @@ namespace PetitPlanetFpsUnlocker
         internal static string BuildArguments(AppConfig request, bool multi) =>
             multi ? request.LaunchArgs : request.LaunchArgs + DisplayManager.LaunchArguments(request);
 
+        internal Func<bool> CommitInstances;
         internal async Task Launch()
+        {
+            try{await LaunchCore();}
+            catch(NativeStateReadException ex){
+                DiagLogger.LogException("Session","Snapshot",ex);
+                if(!ClosedUi){Restore();UpdateStatus("无法确认进程状态，已停止操作。",true,false);}
+            }
+        }
+        private async Task LaunchCore()
         {
             if (AppLifetime.Offline || Closing || Stopping) return;
             if (_scanning || _discovering)
@@ -629,10 +939,12 @@ namespace PetitPlanetFpsUnlocker
 
             if (!multi && currentState == EngineState.MonitoringError)
             {
+                if(!_engine.CanRetryMonitoring)return;
                 string retryError = null;
-                _isLaunching = true; NotifyChanged();
+                _isLaunching = true;
                 try
                 {
+                    NotifyChanged();
                     bool ok = await Task.Run(() => _engine.CheckTrackedProcessExited() || _engine.RetryMonitoring(out retryError));
                     if (ClosedUi) return;
                     if (!ok) UpdateStatus(retryError, true, false);
@@ -643,6 +955,9 @@ namespace PetitPlanetFpsUnlocker
                 return;
             }
 
+            if(CommitInstances!=null && !CommitInstances())return;
+            if(!CommitLaunch())return;
+            int attempted=-1;
             var batch = multi ? new List<OwnedSession>(count) : null;
             bool committed = false;
             string failure = null;
@@ -653,7 +968,6 @@ namespace PetitPlanetFpsUnlocker
             try
             {
                 NotifyChanged();
-                Commit();
 
                 string selectedPath, pathError;
                 if (!FpsUnlockerEngine.ValidateGameExecutablePath(PathText(), out selectedPath, out pathError))
@@ -670,17 +984,17 @@ namespace PetitPlanetFpsUnlocker
                 if (multi)
                 {
                     // Extra engine wrappers are created lazily and retained so per-instance targets and
-                    // monitors stay independent. Every launch starts from the configured default FPS;
-                    // individual targets can then be changed from the instance list.
+                    // monitors stay independent. Index 0 can also override the global target.
                     EnsureEngines(count, _config);
                     for (int i = 0; i < count; i++)
                     {
                         var target = EngineAt(i);
                         target.Options = _config;
-                        target.TargetFps = AppConfig.ClampFps(request.TargetFps);
+                        target.TargetFps = request.TargetFor(i, request.TargetFps);
                     }
                 }
 
+                if (!multi) _engine.TargetFps=request.TargetFps;
                 CancellationToken cancelToken = CurrentCancelToken();
                 string arguments;
                 try { arguments = BuildArguments(request, multi); }
@@ -690,6 +1004,7 @@ namespace PetitPlanetFpsUnlocker
                 for (int i = 0; i < count; i++)
                 {
                     if (Cancelled()) return;
+                    attempted=i;
                     FpsUnlockerEngine targetEngine = EngineAt(i);
                     if (multi) UpdateDynamicStatus(LaunchProgress(i + 1, count), false, false);
                     string promptIdentity = null, err = null;
@@ -709,7 +1024,7 @@ namespace PetitPlanetFpsUnlocker
                         }
                         finally
                         {
-                            if (multi && outcome.Created) batch.Add(new(targetEngine, expected));
+                            if (multi && outcome.Created) batch.Add(new(targetEngine, expected,i+1));
                         }
                     }
 
@@ -755,6 +1070,19 @@ namespace PetitPlanetFpsUnlocker
                     }
                 }
                 if (Cancelled()) return;
+                if (multi)
+                {
+                    bool Ready(OwnedSession s) {
+                        var snap=s.Engine.CaptureStatus();
+                        return Verified(snap,s.Generation);
+                    }
+                    var clock=System.Diagnostics.Stopwatch.StartNew();
+                    while (!batch.TrueForAll(Ready) && clock.ElapsedMilliseconds<65000) {
+                        if (Cancelled() || batch.Exists(s=>!HasLiveSession(s.Engine))) return;
+                        await Task.Delay(125);
+                    }
+                    if (Cancelled() || batch.Count!=count || !batch.TrueForAll(Ready)) return;
+                }
                 if (request.MinimizeOnLaunch) Hide();
                 committed = true;
             }
@@ -769,10 +1097,23 @@ namespace PetitPlanetFpsUnlocker
                 {
                     if (multi && !committed && (batch.Count != 0 || failure != null || Cancelled()))
                     {
-                        // Rolled-back launch sessions must never trigger auto-quit even if GameExited
-                        // callbacks drain onto the dispatcher after _isLaunching clears.
-                        foreach (var rolled in batch) SuppressAutoQuit(rolled.Engine, rolled.Generation);
-                        var summary = await SettleAsync(batch);
+                        var states=Plan(count,attempted,Cancelled()||declined);
+                        var incomplete=new List<OwnedSession>();
+                        foreach(var s in batch){
+                            try {
+                                string state=Classify(s.Engine.CaptureStatus(),s.Generation);
+                                states[s.Number-1]=state;
+                                if(state=="未完成核验"){
+                                    SuppressAutoQuit(s.Engine,s.Generation);
+                                    incomplete.Add(s);
+                                }
+                            } catch(NativeStateReadException){states[s.Number-1]="状态待确认";}
+                        }
+                        var results=await CloseTogether(incomplete,s=>s.Engine.CloseSession(s.Generation));
+                        for(int j=0;j<results.Length;j++)
+                            if(results[j]==CloseResult.Requested) incomplete[j].Engine.DeclineForce(incomplete[j].Generation);
+                        var summary=FinalStates(batch,incomplete,results,states,s=>s.Engine.CaptureStatus());
+                        if(!ClosedUi && !Closing) Restore();
                         rollbackUnconfirmed = Closing && (summary.Failed != 0 || summary.Pending != 0);
                         if (!ClosedUi)
                         {
@@ -780,7 +1121,7 @@ namespace PetitPlanetFpsUnlocker
                             var detail = RollbackStatus(cancelled ? "已取消多开启动。" : failure ?? "多开启动未完成。", summary);
                             UpdateDynamicStatus(detail, !cancelled || summary.Failed != 0, cancelled || summary.Pending != 0);
                             if (!Closing)
-                                Notify(cancelled ? "已取消多开启动。" : "多开启动失败", detail());
+                                Notify(cancelled ? "已取消多开启动。" : "多开启动失败", detail()+"\n"+DescribeRows(states));
                         }
                     }
                 }

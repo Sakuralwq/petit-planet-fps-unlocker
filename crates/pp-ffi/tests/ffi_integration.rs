@@ -34,7 +34,7 @@ fn ffi_buffer_too_small_and_version_contract() {
     let mut needed: u32 = 0;
     let st = unsafe { pp_product_version(null_mut(), 0, &mut needed) };
     assert_eq!(st, PP_ERR_BUFFER_TOO_SMALL);
-    assert_eq!(needed, "1.1.0".len() as u32);
+    assert_eq!(needed, "1.1.1".len() as u32);
 
     let mut buf = vec![0u8; needed as usize + 1];
     let mut written: u32 = 0;
@@ -42,7 +42,7 @@ fn ffi_buffer_too_small_and_version_contract() {
         unsafe { pp_product_version(buf.as_mut_ptr().cast::<c_char>(), needed + 1, &mut written) };
     assert_eq!(st2, PP_OK);
     assert_eq!(written, needed);
-    assert_eq!(cstr_from_buf(&buf), "1.1.0");
+    assert_eq!(cstr_from_buf(&buf), "1.1.1");
 }
 
 #[test]
@@ -317,7 +317,7 @@ fn ffi_50_engine_create_destroy_cycles_zero_leak() {
             );
             assert_eq!(
                 CStr::from_ptr(ver_buf.as_ptr().cast()).to_str().unwrap(),
-                "1.1.0"
+                "1.1.1"
             );
             pp_engine_destroy(eng);
         }

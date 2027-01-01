@@ -21,16 +21,16 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Setup .NET 10 SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: '10.0.100'
 
       - name: Verify Rust stable MSVC toolchain
         shell: pwsh
         run: |
           dotnet --version
-          rustup default stable-x86_64-pc-windows-msvc
-          rustup component add rustfmt clippy
+          rustup toolchain install 1.101.0-x86_64-pc-windows-msvc --profile minimal --component rustfmt,clippy,rust-src
+          rustup override set 1.101.0-x86_64-pc-windows-msvc
           rustc --version
           cargo --version
 
@@ -40,11 +40,21 @@ jobs:
 
       - name: Build and package both editions
         shell: pwsh
-        run: ./scripts/package.ps1 -Product ./dist/release -PortableOnly
+        run: |
+          $env:ISCC = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          ./scripts/prepare-linker.ps1
+          ./scripts/package.ps1 -Product ./dist/release
 
       - name: Verify release contents
         shell: pwsh
-        run: ./scripts/release-draft.ps1 -Product ./dist/release -VerifyOnly
+        run: ./scripts/release-draft.ps1 -Product ./dist/release -VerifyOnly -IncludeSetup
+
+      - name: Scan source and all deliverables
+        shell: pwsh
+        run: |
+          git archive --format=zip HEAD -o "$env:RUNNER_TEMP/source.zip"
+          if ($LASTEXITCODE) { throw 'Source archive failed' }
+          ./scripts/check-sanitized.ps1 -TargetPath "$env:RUNNER_TEMP/source.zip" -BinariesDir ./dist/release -AllowRepoDocs
 
       - name: Resolve versioned artifact paths
         shell: pwsh
@@ -68,4 +78,5 @@ jobs:
             ${{ env.ZIP_PATH }}
             ${{ env.LITE_PATH }}
             ${{ env.SUMS_PATH }}
+            dist/release/*-Setup-x64.exe
           if-no-files-found: error

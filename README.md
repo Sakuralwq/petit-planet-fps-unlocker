@@ -6,11 +6,12 @@
 
 ![Release](https://img.shields.io/github/v/release/Sakuralwq/petit-planet-fps-unlocker) ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-brightgreen) ![Language](https://img.shields.io/badge/Language-C%23-68217A) ![License](https://img.shields.io/badge/License-MIT-orange)
 
-简体中文 · [English](README.en.md) · [v1.1.0](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/tag/v1.1.0)
+简体中文 · [English](README.en.md) · [v1.1.1](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/tag/v1.1.1)
 
-[标准版 x64 Setup](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.1.0/PetitPlanetFpsUnlocker-v1.1.0-Setup-x64.exe) · [Lite x64 EXE](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.1.0/PetitPlanetFpsUnlocker-v1.1.0-Lite-x64.exe) · [标准版 x64 ZIP](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.1.0/PetitPlanetFpsUnlocker-v1.1.0-x64.zip)
+[标准版 x64 Setup](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.1.1/PetitPlanetFpsUnlocker-v1.1.1-Setup-x64.exe) · [Lite x64 EXE](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.1.1/PetitPlanetFpsUnlocker-v1.1.1-Lite-x64.exe) · [标准版 x64 ZIP](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.1.1/PetitPlanetFpsUnlocker-v1.1.1-x64.zip)
 
 - **帧率解锁** · 支持 1–1000 FPS 实时调节，可手动或自动接管已运行的游戏。
+- **内置帧率代理** · 两版默认开启，设置可关；向游戏进程加载 DLL，在进程内维持目标帧率。
 - **后台降帧** · 游戏最小化、隐藏或完全遮挡时自动降低帧率，重新可见时恢复。
 - **显示与窗口** · 支持窗口、无边框模式及启动时请求独占全屏，可指定显示器、窗口位置和尺寸，并自定义分辨率。
 - **游戏界面隐藏（HUD）** · 仅标准版支持，通过快捷键隐藏或恢复游戏主界面；手动启用时会向游戏进程加载 DLL。

@@ -7,6 +7,7 @@ pub mod crypto;
 pub mod discovery;
 pub mod display;
 pub mod engine;
+pub mod fps_agent;
 #[cfg(feature = "hud")]
 pub mod hud_client;
 #[cfg(feature = "hud")]
@@ -15,5 +16,6 @@ pub mod launch_files;
 pub mod lifetime;
 pub mod logger;
 pub mod module_query;
+pub mod probe;
 pub mod util;
 pub mod visibility;

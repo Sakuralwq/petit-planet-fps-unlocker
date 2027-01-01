@@ -6,12 +6,13 @@ members = [
     "crates/pp-ffi",
     "crates/pp-hud-agent",
     "crates/pp-multi-agent",
+    "crates/pp-fps-agent",
     "crates/pp-multi-host",
     "crates/pp-lite",
 ]
 
 [workspace.package]
-version = "1.1.0"
+version = "1.1.1"
 edition = "2024"
 license = "MIT"
 authors = ["Sakuralwq / PetitPlanetFpsUnlocker"]

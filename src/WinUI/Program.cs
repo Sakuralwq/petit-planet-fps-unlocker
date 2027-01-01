@@ -23,7 +23,7 @@ public sealed partial class StandardApp : Application
             try
             {
                 Win32Desktop.ShowMessage(0,
-                    "核心组件 petit_planet_core.dll 与主程序版本不匹配或无法加载，已安全退出。\n请使用同一发行包内的全部文件，不要混用旧目录残留组件。\n\n" + ex.Message,
+                    Localization.T("核心组件无法加载或版本不匹配，请使用同一发行包中的文件。")+"\n\n"+ex.GetType().Name,
                     ProductInfo.Name);
             }
             catch { }

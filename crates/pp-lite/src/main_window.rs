@@ -75,7 +75,7 @@ use crate::ui_helpers::{
 };
 
 pub const APP_NAME: &str = "PetitPlanetFpsUnlocker Lite";
-pub const APP_TITLE: &str = "PetitPlanetFpsUnlocker Lite · 1.1.0";
+pub const APP_TITLE: &str = concat!("PetitPlanetFpsUnlocker Lite · ", env!("CARGO_PKG_VERSION"));
 const REPO_URL: &str = "https://github.com/Sakuralwq/petit-planet-fps-unlocker";
 const USAGE_TIP: &str = "使用提示：请在游戏「设置 → 图像」中关闭垂直同步，再启动或接管游戏。";
 const CLASS_NAME: &str = "PP_Lite_MainWindow";
@@ -92,6 +92,7 @@ const IDC_BTN_ATTACH: u16 = 3006;
 const IDC_BTN_FPS_UP: u16 = 3007;
 const IDC_BTN_FPS_DOWN: u16 = 3008;
 const IDC_EDT_PATH: u16 = 3010;
+const IDC_CLEAR_PATH: u16 = 3017;
 const IDC_BTN_BROWSE: u16 = 3011;
 const IDC_BTN_SCAN: u16 = 3012;
 const IDC_CHK_AUTO_ATTACH: u16 = 3013;
@@ -486,6 +487,8 @@ pub struct LiteApp {
     save_error: bool,
     config_dirty: bool,
     force_exit: bool,
+    options_open: bool,
+    deferred_exit: Option<u64>,
     closing: bool,
     finished: bool,
     stopping: bool,
@@ -519,6 +522,7 @@ pub struct LiteApp {
 
     lbl_path: HWND,
     edt_path: HWND,
+    btn_clear: HWND,
     btn_browse: HWND,
     grp_fps: HWND,
     lbl_exact: HWND,
@@ -643,6 +647,7 @@ pub fn run_main_window(gate: SingleInstanceGate) -> i32 {
     let events = Arc::new(EventQueue::new());
     let sink: Arc<dyn EngineEventSink> = Arc::new(QueueSink(Arc::clone(&events)));
     let engine = Arc::new(FpsUnlockerEngine::new(Some(sink)));
+    engine.set_runtime_context("Lite", true, false, false);
     engine.set_target_fps(config.target_fps);
 
     let app_icon = load_app_icon();
@@ -692,6 +697,8 @@ pub fn run_main_window(gate: SingleInstanceGate) -> i32 {
             save_error: false,
             config_dirty: false,
             force_exit: false,
+            options_open: false,
+            deferred_exit: None,
             closing: false,
             finished: false,
             stopping: false,
@@ -723,6 +730,7 @@ pub fn run_main_window(gate: SingleInstanceGate) -> i32 {
             unsaved_close_confirm_pending: false,
             lbl_path: null_mut(),
             edt_path: null_mut(),
+            btn_clear: null_mut(),
             btn_browse: null_mut(),
             grp_fps: null_mut(),
             lbl_exact: null_mut(),
@@ -777,7 +785,8 @@ pub fn run_main_window(gate: SingleInstanceGate) -> i32 {
         app.events.set_hwnd(hwnd);
         app.dpi = window_dpi(hwnd);
         if app.dpi != initial_dpi {
-            app.fonts = UiFonts::create_for_dpi(app.dpi);
+            let fonts = UiFonts::create_for_dpi(app.dpi);
+            let _previous = std::mem::replace(&mut app.fonts, fonts);
             host.paint.font_normal.set(app.fonts.normal);
             host.paint.font_bold.set(app.fonts.bold);
             let mut rc2 = RECT {
@@ -895,6 +904,38 @@ fn restore_hwnd(hwnd: HWND) {
     }
 }
 
+/// Copies the options-dialog result into the live in-memory owner config. This is the same
+/// writeback layer used by `LiteApp::apply_options_result`; keeping it as a pure function lets
+/// the UI-layer regression test verify both toggle directions without constructing windows.
+fn apply_options_writeback(owner: &mut AppConfig, cfg_copy: &AppConfig, res: &OptionsResult) {
+    owner.lite_language = cfg_copy.lite_language.clone();
+    if res.lang_changed || res.saved {
+        owner.revision = cfg_copy.revision.clone();
+        owner.known_entries = cfg_copy.known_entries;
+        owner.extra = cfg_copy.extra.clone();
+        owner.last_save_outcome = cfg_copy.last_save_outcome;
+        owner.last_cleanup_warning = cfg_copy.last_cleanup_warning.clone();
+        owner.last_conflict_backup_path = cfg_copy.last_conflict_backup_path.clone();
+        owner.last_conflict_draft_path = cfg_copy.last_conflict_draft_path.clone();
+        owner.write_blocked = cfg_copy.write_blocked;
+        owner.write_blocked_reason = cfg_copy.write_blocked_reason.clone();
+    }
+    if res.saved {
+        owner.monitor_id = cfg_copy.monitor_id.clone();
+        owner.window_mode = cfg_copy.window_mode;
+        owner.width = cfg_copy.width;
+        owner.height = cfg_copy.height;
+        owner.refresh = cfg_copy.refresh;
+        owner.priority = cfg_copy.priority;
+        owner.custom_mode = cfg_copy.custom_mode;
+        owner.change_desktop = cfg_copy.change_desktop;
+        owner.auto_close = cfg_copy.auto_close;
+        owner.reduce_background = cfg_copy.reduce_background;
+        owner.background_fps = cfg_copy.background_fps;
+        owner.fps_agent = cfg_copy.fps_agent;
+    }
+}
+
 impl LiteApp {
     fn sync_paint(&self, paint: &PaintState) {
         paint.bg_brush.set(self.bg_brush);
@@ -930,6 +971,7 @@ impl LiteApp {
 
         self.lbl_path = create_child(p, "STATIC", "", 0, st_lbl, 0, f);
         self.edt_path = create_child(p, "EDIT", "", WS_EX_CLIENTEDGE, st_edt, IDC_EDT_PATH, f);
+        self.btn_clear = create_child(p, "BUTTON", "", 0, st_btn, IDC_CLEAR_PATH, f);
         self.btn_browse = create_child(p, "BUTTON", "", 0, st_btn, IDC_BTN_BROWSE, f);
 
         self.grp_fps = create_child(
@@ -1013,6 +1055,7 @@ impl LiteApp {
         for h in [
             self.lbl_path,
             self.edt_path,
+            self.btn_clear,
             self.btn_browse,
             self.grp_fps,
             self.lbl_exact,
@@ -1053,7 +1096,8 @@ impl LiteApp {
 
         place_dpi(self.lbl_path, pad, y, content_w, 20, d);
         y += 24;
-        place_dpi(self.edt_path, pad, y, content_w - 88, 26, d);
+        place_dpi(self.edt_path, pad, y, content_w - 156, 26, d);
+        place_dpi(self.btn_clear, pad + content_w - 148, y - 1, 62, 28, d);
         place_dpi(self.btn_browse, pad + content_w - 80, y - 1, 80, 28, d);
         y += 38;
 
@@ -1134,6 +1178,7 @@ impl LiteApp {
             for h in [
                 self.btn_launch,
                 self.btn_attach,
+                self.btn_clear,
                 self.btn_browse,
                 self.btn_scan,
                 self.edt_path,
@@ -1157,6 +1202,7 @@ impl LiteApp {
             self.lbl_path,
             &i18n::t(l, "游戏主程序路径（PetitPlanet.exe）："),
         );
+        set_text(self.btn_clear, &i18n::t(l, "清空"));
         set_text(self.btn_browse, &i18n::t(l, "浏览..."));
         set_text(
             self.grp_fps,
@@ -1261,6 +1307,18 @@ impl LiteApp {
         if self.offline {
             return;
         }
+        if path.trim().is_empty() {
+            set_text(self.edt_path, &self.config.game_path);
+            return;
+        }
+        let path = match discovery::validate_game_executable_path(path) {
+            Ok(v) => v,
+            Err(e) => {
+                self.update_status(&e, StatusTone::Error);
+                return;
+            }
+        };
+        let path = path.as_str();
         set_text(self.edt_path, path);
         let prev = self.config.game_path.clone();
         if self.config.set_game_path(path) && prev != self.config.game_path {
@@ -1996,33 +2054,11 @@ impl LiteApp {
     }
 
     fn apply_options_result(&mut self, cfg_copy: AppConfig, res: OptionsResult) {
-        self.config.lite_language = cfg_copy.lite_language;
-        if res.lang_changed || res.saved {
-            self.config.revision = cfg_copy.revision;
-            self.config.known_entries = cfg_copy.known_entries;
-            self.config.extra = cfg_copy.extra;
-            self.config.last_save_outcome = cfg_copy.last_save_outcome;
-            self.config.last_cleanup_warning = cfg_copy.last_cleanup_warning;
-            self.config.last_conflict_backup_path = cfg_copy.last_conflict_backup_path;
-            self.config.last_conflict_draft_path = cfg_copy.last_conflict_draft_path;
-            self.config.write_blocked = cfg_copy.write_blocked;
-            self.config.write_blocked_reason = cfg_copy.write_blocked_reason;
-        }
+        apply_options_writeback(&mut self.config, &cfg_copy, &res);
         if res.lang_changed {
             self.refresh_language();
         }
         if res.saved {
-            self.config.monitor_id = cfg_copy.monitor_id;
-            self.config.window_mode = cfg_copy.window_mode;
-            self.config.width = cfg_copy.width;
-            self.config.height = cfg_copy.height;
-            self.config.refresh = cfg_copy.refresh;
-            self.config.priority = cfg_copy.priority;
-            self.config.custom_mode = cfg_copy.custom_mode;
-            self.config.change_desktop = cfg_copy.change_desktop;
-            self.config.auto_close = cfg_copy.auto_close;
-            self.config.reduce_background = cfg_copy.reduce_background;
-            self.config.background_fps = cfg_copy.background_fps;
             self.config_dirty = false;
             self.save_error = false;
             self.discovery.reset(false);
@@ -2157,10 +2193,10 @@ impl LiteApp {
                     return;
                 }
             }
-            let (stopped, _) = engine.stop_monitoring();
+            let (stopped, error) = engine.stop_monitoring();
             events.post(UiEvent::ShutdownDone {
-                stopped,
-                error: None,
+                stopped: stopped && error.is_none(),
+                error,
             });
         });
     }
@@ -2329,7 +2365,14 @@ impl LiteApp {
                     return;
                 }
                 self.apply_engine_state();
-                if snap.close_after_exit {
+                if snap.close_after_exit && self.options_open {
+                    self.deferred_exit = Some(snap.session_generation);
+                    return;
+                }
+                if snap.close_after_exit
+                    && !self.save_error
+                    && self.active_recovery_warning.is_none()
+                {
                     self.restore_discovery_on_cancel = self.discovery_timer_on;
                     self.set_discovery_timer(false);
                     self.force_exit = true;
@@ -2730,6 +2773,24 @@ impl LiteApp {
                     set_enabled(self.hwnd, true);
                     self.tray_menu_enabled = true;
                     if let Some(err) = error {
+                        if err.contains("恢复未完成") {
+                            let mut manager = pp_win32::display::DisplayManager::new(None);
+                            let _ = manager.recover();
+                            if matches!(
+                                pp_win32::display::recovery_journal_path().try_exists(),
+                                Ok(false)
+                            ) {
+                                if let Some(tray) = &mut self.tray {
+                                    tray.remove();
+                                }
+                                self.finished = true;
+                                self.engine.dispose();
+                                unsafe {
+                                    DestroyWindow(self.hwnd);
+                                }
+                                return;
+                            }
+                        }
                         self.update_status(&err, StatusTone::Error);
                     } else {
                         self.update_status(
@@ -3023,6 +3084,7 @@ unsafe extern "system" fn main_wndproc(
                     app.flush_pending_config_save();
                     app.tray_menu_enabled = false;
                     app.sync_paint(&host.paint);
+                    app.options_open = true;
                     Some(app.config.snapshot())
                 });
                 if let Some(mut cfg_copy) = opts_ctx {
@@ -3033,7 +3095,24 @@ unsafe extern "system" fn main_wndproc(
                         .map(|mut app| {
                             app.tray_menu_enabled = !app.closing && !app.finished;
                             if !app.finished {
+                                app.options_open = false;
+                                let safe = !res.failed && res.cleanup_warning.is_none();
                                 app.apply_options_result(cfg_copy, res);
+                                if let Some(id) = app.deferred_exit.take() {
+                                    let now = app.engine.snapshot_with_text(false);
+                                    if safe
+                                        && now.session_generation == id
+                                        && now.state == EngineState::GameExited
+                                        && now.close_after_exit
+                                        && !app.save_error
+                                        && !app.config_dirty
+                                        && !app.input_error
+                                    {
+                                        app.handle_event(UiEvent::EngineGameExited);
+                                    } else if !app.closing {
+                                        app.restore_from_tray();
+                                    }
+                                }
                             }
                             app.sync_paint(&host.paint);
                             !app.pending_modals.is_empty()
@@ -3059,9 +3138,13 @@ unsafe extern "system" fn main_wndproc(
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
     };
 
+    let leaving = app.closing || app.finished;
     if let Some(tray) = &mut app.tray {
         let tb_msg = tray.taskbar_created_msg();
         if tb_msg != 0 && msg == tb_msg {
+            if leaving {
+                return 0;
+            }
             if !tray.register() {
                 unsafe {
                     SetTimer(hwnd, TIMER_TRAY_RETRY, 1000, None);
@@ -3113,6 +3196,13 @@ unsafe extern "system" fn main_wndproc(
                     (IDM_TRAY_EXIT, _) => {
                         app.force_exit = true;
                         app.on_close_requested(false);
+                    }
+                    (IDC_CLEAR_PATH, BN_CLICKED) if !app.offline && !app.closing => {
+                        app.cancel_discovery();
+                        app.config.game_path.clear();
+                        set_text(app.edt_path, "");
+                        app.save_config_safely();
+                        app.refresh_engine_info();
                     }
                     (IDC_BTN_SCAN, BN_CLICKED) => app.start_scan(false),
                     (IDC_BTN_ATTACH, BN_CLICKED) => app.on_toggle_attach(),
@@ -3226,7 +3316,8 @@ unsafe extern "system" fn main_wndproc(
                         KillTimer(hwnd, TIMER_TRAY_RETRY);
                     }
                 }
-                if failed_final {
+                if failed_final && !app.closing && !app.finished {
+                    app.restore_from_tray();
                     app.update_status(
                         "系统托盘图标注册失败，最小化时将保留在任务栏。",
                         StatusTone::Warning,
@@ -3254,7 +3345,8 @@ unsafe extern "system" fn main_wndproc(
         WM_DPICHANGED => {
             let new_dpi = (wparam & 0xFFFF) as u32;
             app.dpi = if new_dpi == 0 { 96 } else { new_dpi };
-            app.fonts = UiFonts::create_for_dpi(app.dpi);
+            let fonts = UiFonts::create_for_dpi(app.dpi);
+            let _previous = std::mem::replace(&mut app.fonts, fonts);
             app.apply_fonts();
             app.sync_paint(&host.paint);
             let rect = unsafe { &*(lparam as *const RECT) };
@@ -3476,5 +3568,41 @@ fn drain_pending_modals(hwnd: HWND, host: &LiteHost) {
             app.tray_menu_enabled = !app.closing && !app.finished;
             app.sync_paint(&host.paint);
         }
+    }
+}
+
+#[cfg(test)]
+mod v5_lite_option_tests {
+    use super::*;
+
+    /// F1: exercises the actual UI writeback routine (not INI serialization). Toggling the agent
+    /// option must update the in-memory owner immediately so the same session's next launch or
+    /// attach snapshot resolves to fps_agent=false and performs zero injection.
+    #[test]
+    fn v5_f1_lite_options_writeback_updates_memory_both_directions_and_disables_same_session_injection()
+     {
+        for (initial, chosen) in [(true, false), (false, true), (true, true), (false, false)] {
+            let mut owner = AppConfig {
+                fps_agent: initial,
+                ..AppConfig::default()
+            };
+            let mut cfg_copy = owner.snapshot();
+            cfg_copy.fps_agent = chosen;
+            let res = OptionsResult {
+                failed: false,
+                saved: true,
+                lang_changed: false,
+                cleanup_warning: None,
+            };
+            apply_options_writeback(&mut owner, &cfg_copy, &res);
+            assert_eq!(owner.fps_agent, chosen, "in-memory fps_agent not updated");
+            let request = owner.snapshot();
+            assert_eq!(
+                pp_win32::engine::fps_agent_requested(Some(&request)),
+                chosen,
+                "same-session request would inject the wrong agent state"
+            );
+        }
+        assert!(!pp_win32::engine::fps_agent_requested(None));
     }
 }

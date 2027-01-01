@@ -17,8 +17,11 @@ try {
     & cargo build --release --locked -p pp-multi-agent
     if ($LASTEXITCODE) { throw "Rust multi-instance agent DLL release build failed ($LASTEXITCODE)" }
 
-    & dotnet run --project qa/LogTests.csproj -p:UseSharedCompilation=false
-    if ($LASTEXITCODE) { throw "Log tests failed ($LASTEXITCODE)" }
+    & "$PSScriptRoot/build-fps-agent.ps1" | Out-Host
+
+    $logs = & dotnet run --project qa/LogTests.csproj -p:UseSharedCompilation=false
+    $logs
+    if ($LASTEXITCODE -or !($logs -match "^PASS ")) { throw "Log tests failed ($LASTEXITCODE)" }
 
     $win32 = & dotnet run --project qa/Win32Tests.csproj -p:UseSharedCompilation=false
     $win32

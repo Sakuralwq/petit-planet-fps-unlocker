@@ -665,6 +665,9 @@ impl WindowVisibilityTracker {
         Self { shared, thread }
     }
 
+    pub fn started(&self) -> bool {
+        self.thread.is_some()
+    }
     pub fn state(&self) -> WindowVisibility {
         match self.shared.state.load(Ordering::Acquire) {
             1 => WindowVisibility::Visible,

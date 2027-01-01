@@ -203,6 +203,7 @@ namespace PetitPlanetFpsUnlocker
 
         private void RenderHud(bool hasSession, in HudSessionManager.HudStateSnapshot hudState)
         {
+            NativeCore.HudRuntimeActive = hudState.ConnectionState is HudConnectionState.Connected or HudConnectionState.Initializing;
             if (hudSettings == null || HudStatusText == null) return;
             string connLabel = hudState.ConnectionState switch
             {
@@ -301,8 +302,10 @@ namespace PetitPlanetFpsUnlocker
             RenderHud();
             try
             {
-                await hudManager.ConnectOrSyncAsync(
+                bool connected=await hudManager.ConnectOrSyncAsync(
                     key, HudAgentDllPath, hudSettings.HotkeyVk, hudSettings.HotkeyMods, true, hudCts.Token);
+                if(!connected && !closed && !closing && !hudCts.IsCancellationRequested)
+                    Status("HUD 连接失败，请核对权限并使用同一发行包修复组件。",true,false);
             }
             catch (OperationCanceledException) { }
             catch (Exception ex) { DiagLogger.LogException("HUD", "Connect", ex); }

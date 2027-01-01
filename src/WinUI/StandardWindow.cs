@@ -156,8 +156,8 @@ public sealed partial class StandardWindow : Window
         engine.Options=config;
         commands=new SessionCommands(config,engine) {
             Closed=()=>closed, Active=()=>!modal&&!closing&&!conflict, PathText=()=>path.Text, Arguments=()=>args.Text,
-            Status=Status, DynamicStatus=StatusDynamic, Refresh=_=>Render(), Changed=Render, Pause=()=>{paused=true;Render();}, Installed=Install,
-            Commit=Commit, Save=SaveNow, Hide=()=>HideToTray(false), Restore=Restore, Confirm=Prompt,
+            Status=Status, DynamicStatus=StatusDynamic, Refresh=_=>Render(), Changed=()=>{if(!TryCompleteAutoQuit())Render();}, Pause=()=>{paused=true;Render();}, Installed=Install,
+            CommitInstances=CommitRows, Commit=Commit, Save=SaveNow, Hide=()=>HideToTray(false), Restore=Restore, Confirm=Prompt,
             CanSubmit=()=>ValidInput()&&!conflict, Notify=(t,m)=>{
                 SetModal(true);
                 try{Win32Desktop.ShowMessage(windowHandle,Localization.T(m),Localization.T(t));}
@@ -167,7 +167,7 @@ public sealed partial class StandardWindow : Window
         var initial=config.ReadFieldsSnapshot();
         path.Text=config.GamePath??"";
         args.Text=config.LaunchArgs??"";
-        engine.TargetFps=initial.TargetFps;
+        engine.TargetFps=config.TargetFor(0,initial.TargetFps);
         Auto.IsOn=initial.AutoAttach;
         Minimize.IsChecked=initial.MinimizeOnLaunch;
         ToTray.IsChecked=initial.MinimizeToTrayOnClose;
@@ -222,6 +222,7 @@ public sealed partial class StandardWindow : Window
                     if (anyChanged) ScheduleRender();
                 }
             }
+            catch(NativeStateReadException ex){RejectUnknownExit(ex);}
             finally{polling=false;}
         };
         engine.StateChanged+=_=>ScheduleRender();
@@ -315,7 +316,7 @@ public sealed partial class StandardWindow : Window
         };
         Body.SizeChanged+=(_,_)=>SyncHeaderViewport();
         BodyHost.SizeChanged+=(_,_)=>SyncHeaderViewport();
-        Nav.SelectionChanged+=Navigate;
+        Nav.SelectionChanged+=(s,e)=>GuardState(()=>Navigate(s,e));
         Nav.SelectedItem=NavHome;
         AppWindow.Changed+=(_,e)=>{
             if(closed)return;
@@ -571,7 +572,7 @@ public sealed partial class StandardWindow : Window
         try
         {
             bool pendingFps=UiContract.Integer(fps.Text,1,1000,out int requested) && requested!=config.TargetFps;
-            if(pendingFps||dirty||conflict||editingOptions||pendingRetry.HasAny||args.Text.Trim()!=config.LaunchArgs)
+            if(multiRows.Exists(r=>r.Dirty)||pendingFps||dirty||conflict||editingOptions||pendingRetry.HasAny||args.Text.Trim()!=config.LaunchArgs)
             {
                 using var draft=BuildDraftSnapshot(true,true,out string invalidNotes);
                 if(!draft.PreserveDraft(out _))
@@ -581,6 +582,8 @@ public sealed partial class StandardWindow : Window
             }
         }
         catch(Exception ex){DiagLogger.LogException("UI","SessionDraft",ex);}
+        try{commands.Dispose();}
+        catch(Exception ex){DiagLogger.LogException("UI","SessionExtras",ex);}
         try{engine.Dispose();}
         catch(Exception ex){DiagLogger.LogException("UI","SessionStop",ex);}
         if(Demo)Trace("session-end-"+poll.IsEnabled+"-"+save.IsEnabled+"-False");
@@ -852,6 +855,7 @@ public sealed partial class StandardWindow : Window
             SetText(Seen,seenText);
             SetText(BackgroundLimit,view.Background);
             SetText(RateVisibility,Localization.T("游戏可见性   ")+seenText+"     ·     "+Localization.T("后台上限")+"   "+view.Background);
+            RenderMulti(in cfg,renderSnapshots,totalEngines,liveCount,anyOccupied);
             ratePageDirty=false;
         }
         else if(key=="Game")
@@ -873,6 +877,11 @@ public sealed partial class StandardWindow : Window
     }
 
     private void Render()
+    {
+        try { RenderChecked(); }
+        catch(NativeStateReadException ex){RejectUnknownExit(ex);}
+    }
+    private void RenderChecked()
     {
         if(!ready||closed)return;
         if(Demo)demoRenderCount++;
@@ -997,14 +1006,13 @@ public sealed partial class StandardWindow : Window
         else return;
         e.Handled=true;
     }
-    private void Commit()
+    private bool Commit()
     {
-        if(!ready||updating||closing)return;
+        if(!ready||updating||closing)return false;
         if(UiContract.Integer(fps.Text,1,1000,out int value))
-        {
-            if(value!=config.TargetFps||fps.Text!=value.ToString())Target(value);
-        }
-        else Invalid.Visibility=Visibility.Visible;
+            return (value==config.TargetFps && fps.Text==value.ToString()) || Target(value);
+        Invalid.Visibility=Visibility.Visible;
+        return false;
     }
     private void StepTarget(object sender,RoutedEventArgs e)=>Step(ReferenceEquals(sender,FpsUp)?1:-1);
     private void Step(int delta)
@@ -1022,19 +1030,23 @@ public sealed partial class StandardWindow : Window
         if(Demo)Trace("Preset"+id);
         Target(int.Parse(id));
     }
-    private void Target(int value)
+    private bool Target(int value)
     {
-        if(updating||closing)return;
+        if(updating||closing)return false;
         updating=true;
-        bool changed=ready && commands.SetTarget(value);
+        bool changed;
+        try{
+        changed=ready && commands.SetTarget(value);
         string text=value.ToString();
         fps.Text=TargetValue.Text=text;
         Invalid.Visibility=Visibility.Collapsed;
         foreach(ToggleButton b in Choices.Children)b.IsChecked=(string)b.Tag==text;
-        updating=false;
+        } catch(NativeStateReadException ex){RejectUnknownExit(ex);return false;}
+        finally {updating=false;}
         if(changed)Trace("target");
         if(ready&&(changed||dirty)){dirty=true;save.Stop();save.Start();}
         Render();
+        return true;
     }
 
     private void Status(string text,bool error,bool warn)=>ApplyStatusRaw(text,error,warn,true,true);
@@ -1384,6 +1396,11 @@ public sealed partial class StandardWindow : Window
             if(!string.IsNullOrEmpty(liveInvalid))
                 invalidList.AddRange(liveInvalid.Split('\n'));
         }
+        foreach(var row in multiRows){
+            if(!row.Dirty)continue;
+            if(UiContract.Integer(row.Target.Text,1,1000,out int preset))draft.Preset(row.Index,preset);
+            else invalidList.Add(SessionCommands.Label(row.Index+1)+Localization.T("目标帧率请输入 1–1000 的整数。"));
+        }
         invalidSummary=invalidList.Count==0?null:string.Join("\n",invalidList);
         return draft;
     }
@@ -1441,7 +1458,16 @@ public sealed partial class StandardWindow : Window
         try
         {
         pendingExits.Clear();
-        Commit();
+        if(multiRows.Exists(r=>r.Dirty) && !CommitRows()){
+            if(!SaveMergedDraft(true,out var message)){
+                bool retry=Win32Desktop.TryResolveUnsavedQuit(
+                    ()=>PromptYesNoCancel("设置未保存",message,"是：重试保存并退出\n否：放弃改动并退出\n取消：返回编辑"),
+                    CommitRows,out bool restore);
+                if(!retry||restore){Restore();return;}
+            }
+            else if(!Prompt("未保存的设置",message+"\n"+Localization.T("放弃未保存的帧率、显示与自动化编辑并退出？"))){Restore();return;}
+        }
+        if(!Commit()){Restore();Nav.SelectedItem=NavRate;fps.Focus(FocusState.Programmatic);return;}
         if(!ValidInput()){Restore();Nav.SelectedItem=NavRate;fps.Focus(FocusState.Programmatic);return;}
         if(editingOptions&&!Prompt("未保存的设置","放弃未保存的帧率、显示与自动化编辑并退出？")){Restore();return;}
         if(dirty||config.LaunchArgs!=args.Text.Trim())SaveNow();
@@ -1568,7 +1594,7 @@ public sealed partial class StandardWindow : Window
     {
         if(Demo){demo=EngineState.Initializing;Render();return;}
         pendingExits.Clear();
-        await commands.Launch();
+        try{await commands.Launch();}catch(NativeStateReadException ex){RejectUnknownExit(ex);}
     }
     private void Adopt(object sender,RoutedEventArgs e)
     {
@@ -1578,6 +1604,10 @@ public sealed partial class StandardWindow : Window
         commands.Toggle();
     }
     private async void EndSession(object sender,RoutedEventArgs e)
+    {
+        try {await EndSessionCore();} catch(NativeStateReadException ex){RejectUnknownExit(ex);}
+    }
+    private async Task EndSessionCore()
     {
         if(Demo){demo=EngineState.UserStopped;Notice.IsOpen=false;noticeShowingConflict=false;Render();return;}
         if(config.UnlockMultiInstance&&!commands.Pending)
@@ -1594,7 +1624,13 @@ public sealed partial class StandardWindow : Window
         }
         commands.Toggle();
     }
-    private void Post(Action action)=>queue.TryEnqueue(()=>{if(!closed&&!closing)action();});
+    private void Post(Action action)=>queue.TryEnqueue(()=>{
+        if(!closed&&!closing) GuardState(action);
+    });
+    private void GuardState(Action action)
+    {
+        try {action();} catch(NativeStateReadException ex){RejectUnknownExit(ex);}
+    }
     private void Restore()
     {
         Trace("restore");

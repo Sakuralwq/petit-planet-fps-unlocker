@@ -528,12 +528,18 @@ fn apply_snapshot_locked(s: &mut HudInner, snap: HudStatusSnapshot) {
     if phase == "initializing" {
         s.connection_state = HudConnectionState::Initializing;
         s.last_error_key = None;
-    } else if phase == "unsupported" || !self_check_ok {
-        s.connection_state = HudConnectionState::Unsupported;
-        s.last_error_key = Some("当前游戏版本未通过 HUD 自检，已禁用写入。".to_string());
     } else if phase == "error" {
         s.connection_state = HudConnectionState::Error;
-        s.last_error_key = Some("HUD 模块报告错误。".to_string());
+        s.last_error_key = Some(format!(
+            "HUD 模块报告错误（{}）。",
+            if err.is_empty() { "unspecified" } else { &err }
+        ));
+    } else if phase == "unsupported" || !self_check_ok {
+        s.connection_state = HudConnectionState::Unsupported;
+        s.last_error_key = Some(format!(
+            "当前游戏版本未通过 HUD 自检，已禁用写入（{}）。",
+            if err.is_empty() { "unspecified" } else { &err }
+        ));
     } else {
         s.connection_state = HudConnectionState::Connected;
         if err == "rewrite_limit" {
@@ -673,7 +679,9 @@ fn send_pipe_command_verified(
                 Ok(n) => {
                     resp.extend_from_slice(&chunk[..n]);
                     if has_end_marker(&resp) {
-                        return Ok(String::from_utf8_lossy(&resp).into_owned());
+                        return String::from_utf8(resp).map_err(|_| {
+                            PipeCommandError::Other("Invalid UTF-8 HUD response".into())
+                        });
                     }
                 }
                 Err(e) => {
@@ -690,7 +698,7 @@ fn send_pipe_command_verified(
             }
             return Err(PipeCommandError::Other(last_err));
         }
-        return Ok(String::from_utf8_lossy(&resp).into_owned());
+        return Err(PipeCommandError::Other("Incomplete HUD response".into()));
     }
     Err(PipeCommandError::Other(last_err))
 }

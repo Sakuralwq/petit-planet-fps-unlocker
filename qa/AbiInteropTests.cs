@@ -142,11 +142,11 @@ internal static class AbiInteropTests
         Check(stTiny == NativeCore.PP_ERR_BUFFER_TOO_SMALL && needed == 5, "ProductVersion tiny buffer reports exact length", $"st={stTiny} needed={needed}");
 
         int stOk = NativeCore.CallUtf8(NativeCore.pp_product_version, out string ver, 16);
-        Check(stOk == NativeCore.PP_OK && ver == "1.1.0", "ProductVersion == 1.1.0", ver);
+        Check(stOk == NativeCore.PP_OK && ver == "1.1.1", "ProductVersion == 1.1.1", ver);
 
         // Verify exact C struct layouts matching include/petit_planet_core.h
         Check(Marshal.SizeOf<NativeCore.PpEngineCallbacks>() == 40, "sizeof(PpEngineCallbacks) == 40");
-        // v1.1.0 multi-account branch appends int32 multi_instance_count to the config field block.
+        // v1.1.1 multi-account branch appends int32 multi_instance_count to the config field block.
         Check(Marshal.SizeOf<NativeCore.PpConfigFields>() == 40, "sizeof(PpConfigFields) == 40");
         Check(Marshal.SizeOf<NativeCore.PpSaveInfo>() == 16, "sizeof(PpSaveInfo) == 16");
         Check(Marshal.SizeOf<NativeCore.PpMonitorInfo>() == 636, "sizeof(PpMonitorInfo) == 636");
@@ -209,6 +209,20 @@ internal static class AbiInteropTests
         string cleanBadWin32 = LogReader.Clean("(Win32=中文测试中文测试)");
         Check(cleanBadWin32 == "[已隐藏]", "LogReader.Clean handles multi-byte (Win32=...) without panic", cleanBadWin32);
 
+        foreach(int size in new[]{1023,1024,1105}) {
+            string expected="中文 "+new string('x',size-7);
+            byte[] utf8=System.Text.Encoding.UTF8.GetBytes(expected);
+            int result=NativeCore.CallUtf8((byte[] buffer,uint cap,out uint needed)=>{
+                needed=(uint)utf8.Length;
+                if(cap<=needed)return NativeCore.PP_ERR_BUFFER_TOO_SMALL;
+                utf8.CopyTo(buffer,0);
+                buffer[needed]=0;
+                return NativeCore.PP_OK;
+            },out string actual,1024);
+            Check(result==NativeCore.PP_OK && expected==actual,$"UTF-8 bytes {size} plus NUL");
+        }
+        var zeroMon=new NativeCore.PpMonitorInfo[1];
+        Check(NativeCore.pp_display_list_monitors(zeroMon,1,out _)==NativeCore.PP_ERR_STRUCT_SIZE,"Zero monitor size rejected");
         // Bad PpMonitorInfo struct_size rejected safely
         var badMon = new NativeCore.PpMonitorInfo[] { new NativeCore.PpMonitorInfo { struct_size = 4 } };
         int stBadMon = NativeCore.pp_display_list_monitors(badMon, 1, out _);
@@ -417,6 +431,20 @@ internal static class AbiInteropTests
         {
             TestAbiVersionAndStructSizes();
             TestNullAndBadStructGuards();
+            foreach (int n in new[] {1023,1024,1105}) {
+                string dir = @"\\?\" + root + @"\中文 路径\";
+                const string tail = @"\PetitPlanet.exe";
+                while (n - Encoding.UTF8.GetByteCount(dir + tail) > 200) dir += new string('测',48) + @"\";
+                dir += new string('a', n - Encoding.UTF8.GetByteCount(dir + tail));
+                Directory.CreateDirectory(dir);
+                string file = dir + tail;
+                File.WriteAllBytes(file, Array.Empty<byte>());
+                Check(FpsUnlockerEngine.ValidateGameExecutablePath(file, out string actual, out string e) &&
+                      actual == file && Encoding.UTF8.GetByteCount(actual)==n, "Real long path " + n, e);
+                File.Delete(file);
+                Check(!FpsUnlockerEngine.ValidateGameExecutablePath(file, out _, out e) && e.Contains("不存在"),
+                      "Real missing path " + n, e);
+            }
             TestConfigAndDraftInterop(root);
             TestEngineLifecycleAndHandleDelta();
             TestHudSettingsAndPipeInterop(root);

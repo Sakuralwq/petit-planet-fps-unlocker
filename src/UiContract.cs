@@ -94,8 +94,21 @@ namespace PetitPlanetFpsUnlocker
             bool busy, bool stopping, bool pending, Func<bool> anyOccupied) =>
             !inQuit && pendingQuit && !busy && !stopping && !pending && !(anyOccupied?.Invoke() ?? false);
 
+        internal static bool CommitRow(string text, bool dirty, long current, long expected,
+            Func<int,bool> persist, Action invalid)
+        {
+            if(current!=expected || !dirty)return true;
+            if(!Integer(text,1,1000,out int value)){invalid();return false;}
+            return persist(value);
+        }
+
         internal static bool ShouldKeepMultiInputError(EngineState state, long currentGeneration, long errorGeneration) =>
             (state == EngineState.Monitoring || state == EngineState.Initializing) && currentGeneration == errorGeneration;
+
+        // A pending preset draft/error on a row above the configured count must keep a visible
+        // correction entry and must never be silently dropped by reducing the multi count.
+        internal static bool HasHiddenPendingRow(int configuredCount, bool dirty, string inputError, int rowIndex) =>
+            rowIndex >= Math.Max(0, configuredCount) && (dirty || inputError != null);
 
         internal sealed class VisibilityTracker
         {

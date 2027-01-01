@@ -4,11 +4,11 @@ version = 4
 
 [[package]]
 name = "pp-core"
-version = "1.1.0"
+version = "1.1.1"
 
 [[package]]
 name = "pp-ffi"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "pp-core",
  "pp-multi-host",
@@ -17,15 +17,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "pp-fps-agent"
+version = "1.1.1"
+
+[[package]]
 name = "pp-hud-agent"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "windows-sys",
 ]
 
 [[package]]
 name = "pp-lite"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "pp-core",
  "pp-win32",
@@ -34,14 +38,14 @@ dependencies = [
 
 [[package]]
 name = "pp-multi-agent"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "windows-sys",
 ]
 
 [[package]]
 name = "pp-multi-host"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "pp-core",
  "pp-win32",
@@ -50,7 +54,7 @@ dependencies = [
 
 [[package]]
 name = "pp-win32"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "pp-core",
  "windows-sys",

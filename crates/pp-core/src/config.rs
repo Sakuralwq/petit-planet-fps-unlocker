@@ -36,6 +36,7 @@ pub struct AppConfig {
     pub reduce_background: bool,
     pub background_fps: i32,
     pub auto_attach: bool,
+    pub fps_agent: bool,
     pub minimize_on_launch: bool,
     pub minimize_to_tray_on_close: bool,
     pub launch_args: String,
@@ -69,6 +70,7 @@ impl Default for AppConfig {
             reduce_background: false,
             background_fps: 30,
             auto_attach: false,
+            fps_agent: true,
             minimize_on_launch: true,
             minimize_to_tray_on_close: true,
             launch_args: String::new(),
@@ -208,6 +210,7 @@ impl AppConfig {
             "AutoAttach={}\r\n",
             fmt_dotnet_bool(self.auto_attach)
         ));
+        out.push_str(&format!("FpsAgent={}\r\n", fmt_dotnet_bool(self.fps_agent)));
         out.push_str(&format!("LaunchArgs={safe_args}\r\n"));
         out.push_str(&self.extra);
         out
@@ -543,6 +546,14 @@ pub fn parse_lines(content: &str, cfg: &mut AppConfig) -> (bool, i32) {
                     has_invalid = true;
                 }
             }
+            "FpsAgent" => {
+                if let Some(b) = parse_bool_ci(val) {
+                    cfg.fps_agent = b;
+                    valid_count += 1;
+                } else {
+                    has_invalid = true;
+                }
+            }
             "LaunchArgs" => {
                 cfg.launch_args = sanitize_single_line(val);
                 valid_count += 1;
@@ -617,6 +628,24 @@ mod tests {
                 .unwrap()
                 .starts_with(r"\\?\")
         );
+    }
+
+    #[test]
+    fn fps_agent_defaults_on_and_roundtrips_opt_out() {
+        assert!(AppConfig::default().fps_agent);
+        let (missing, invalid, _) = AppConfig::parse_ini("TargetFps=120\n");
+        assert!(
+            !invalid && missing.fps_agent,
+            "missing key must keep agent enabled by default"
+        );
+        let (mut cfg, invalid, _) = AppConfig::parse_ini("FpsAgent=False\n");
+        assert!(!invalid && !cfg.fps_agent);
+        let text = cfg.serialize_to_ini();
+        assert!(text.contains("FpsAgent=False\r\n"), "{text}");
+        let (reloaded, invalid, _) = AppConfig::parse_ini(&text);
+        assert!(!invalid && !reloaded.fps_agent);
+        cfg.fps_agent = true;
+        assert!(cfg.serialize_to_ini().contains("FpsAgent=True\r\n"));
     }
 
     #[test]

@@ -79,6 +79,7 @@ typedef int32_t PpStatus;
 #define PP_CFG_STR_MONITOR_ID    2u
 #define PP_CFG_STR_MAIN_LANGUAGE 3u
 #define PP_CFG_STR_LITE_LANGUAGE 4u
+#define PP_CFG_STR_INSTANCE_FPS_BASE 100u /* + zero-based row (0..9), empty follows global */
 
 /* Config boolean flags bitmask */
 #define PP_CFG_FLAG_CUSTOM_MODE      (1u << 0)
@@ -89,6 +90,8 @@ typedef int32_t PpStatus;
 #define PP_CFG_FLAG_MIN_ON_LAUNCH    (1u << 5)
 #define PP_CFG_FLAG_MIN_TO_TRAY      (1u << 6)
 #define PP_CFG_FLAG_UNLOCK_MULTI_INSTANCE (1u << 7)
+/* Opt-out: clear means the built-in in-process FPS agent is enabled (default). */
+#define PP_CFG_FLAG_FPS_AGENT_DISABLED (1u << 8)
 
 /* HUD ConnectionState values */
 #define PP_HUD_CONN_DISCONNECTED  0u
@@ -221,6 +224,8 @@ typedef struct PpHudState {
 
 /* === ABI & Version === */
 uint32_t pp_abi_version(void);
+/* Optional components: 1 = multiple instances, 2 = HUD. Does not load the library. */
+PpStatus pp_component_verify(uint32_t kind);
 PpStatus pp_product_version(char* out_buf, uint32_t cap, uint32_t* out_len);
 
 /* === Lifetime & Single-Instance Gate === */
@@ -283,6 +288,8 @@ PpStatus pp_config_apply_options(PpConfigHandle* cfg, const char* monitor_id_utf
 
 /* === Display & Discovery === */
 PpStatus pp_display_recover(char* msg_buf, uint32_t msg_cap, uint32_t* msg_len);
+/* Initialize EVERY element.struct_size to sizeof(PpMonitorInfo).
+ * NULL/zero queries return required count. No partial writes on errors. */
 PpStatus pp_display_list_monitors(PpMonitorInfo* out_items, uint32_t max_items, uint32_t* out_count);
 PpStatus pp_display_launch_args(const PpConfigHandle* cfg,
                                 char* out_buf, uint32_t cap, uint32_t* out_len,
@@ -305,6 +312,9 @@ PpStatus pp_session_parse_int(const char* text_utf8, int32_t min_val, int32_t ma
 PpStatus pp_engine_create(const PpEngineCallbacks* callbacks, PpEngineHandle** out_engine);
 void     pp_engine_destroy(PpEngineHandle* engine);
 PpStatus pp_engine_set_target_fps(PpEngineHandle* engine, int32_t fps);
+/* Additive ABI v2: edition 0=Standard (sibling DLL), 1=Lite (embedded compressed agent). */
+PpStatus pp_engine_set_runtime_context(PpEngineHandle* engine, uint32_t edition,
+                                       uint32_t hud_enabled, uint32_t multi_enabled);
 PpStatus pp_engine_get_snapshot(const PpEngineHandle* engine, PpEngineSnapshot* out_snap,
                                 char* display_buf, uint32_t display_cap, uint32_t* display_len,
                                 char* game_key_buf, uint32_t key_cap, uint32_t* key_len);
@@ -328,9 +338,22 @@ PpStatus pp_engine_retry_monitoring(PpEngineHandle* engine,
 PpStatus pp_engine_check_tracked_exited(PpEngineHandle* engine, uint32_t* out_exited);
 PpStatus pp_engine_end_failed(PpEngineHandle* engine,
                               char* key_buf, uint32_t key_cap, uint32_t* key_len);
+/* Generation-bound additive variant: out_ended=0 if the session generation changed. */
+PpStatus pp_engine_end_failed_generation(PpEngineHandle* engine, uint64_t generation,
+                                         uint32_t* out_ended,
+                                         char* key_buf, uint32_t key_cap, uint32_t* key_len);
 PpStatus pp_engine_stop_monitoring(PpEngineHandle* engine, uint32_t* out_stopped,
                                    char* rec_buf, uint32_t rec_cap, uint32_t* rec_len);
+/* Generation-bound additive variant: out_matched=0 means a newer generation was left untouched. */
+PpStatus pp_engine_stop_monitoring_generation(PpEngineHandle* engine, uint64_t generation,
+                                              uint32_t* out_matched, uint32_t* out_stopped,
+                                              char* rec_buf, uint32_t rec_cap, uint32_t* rec_len);
 /* Direct child only. Unknown=0, confirmed exit=1, requested/unconfirmed=2, failed=3. */
+/* Only after normal close timed out and the user explicitly confirmed. */
+PpStatus pp_engine_force_confirmed(PpEngineHandle* engine, uint64_t generation, uint32_t* out_result);
+PpStatus pp_engine_decline_force(PpEngineHandle* engine, uint64_t generation);
+/* 0 unverified, 1 foreground target verified, 2 could not restore safely */
+PpStatus pp_engine_restoration(PpEngineHandle* engine, uint64_t generation, uint32_t* outcome);
 PpStatus pp_engine_close_session(PpEngineHandle* engine, uint64_t generation, uint32_t* out_result);
 /* Compatibility boolean, 1 only on confirmed exit. */
 PpStatus pp_engine_close_game(PpEngineHandle* engine, uint32_t* out_closed);

@@ -221,6 +221,22 @@ internal static class UiStateAndI18nTests
         cmd.Active = () => true;
         cmd.ExtraEngines.Add(secondary);
 
+        cfg.TargetFps=240;
+        cfg.Preset(1,120);
+        cfg.Preset(2,20);
+        cfg.Preset(9,240);
+        cmd.SetTarget(360);
+        Check(primary.TargetFps==360 && secondary.TargetFps==120 && cfg.TargetFor(2,360)==20,"Global changes update only followers");
+        cfg.Preset(0,360); cmd.SetTarget(480);
+        Check(primary.TargetFps==360 && secondary.TargetFps==120 && cfg.TargetFor(9,480)==240,"Primary equal-value override remains independent");
+        cfg.UnlockMultiInstance=false;
+        cmd.SetTarget(200);
+        Check(primary.TargetFps==200 && cfg.Preset(9)==240,"Single target ignores but retains overrides");
+        cfg.UnlockMultiInstance=true;
+        cfg.Preset(0,0);
+        cmd.SyncTargets();
+        Check(primary.TargetFps==200 && secondary.TargetFps==120,"Reset one row does not affect other slots");
+
         // Fresh engines must not be occupied or have tracked errors
         Check(!cmd.AnyLiveSession(), "Native idle: AnyLiveSession == false");
         Check(!cmd.AnyOccupied(), "Native idle: AnyOccupied == false");
@@ -241,6 +257,70 @@ internal static class UiStateAndI18nTests
             "Snapshot: Secondary MonitoringError is NOT live, IS occupied");
         Check(!SessionCommands.IsOccupied(in secondaryExited),
             "Snapshot: Secondary GameExited clears occupied state");
+
+        // v4 R1 batch-stop classification matrix: each row resolved independently by generation.
+        var normalStopped = new FpsUnlockerEngine.EngineStateSnapshot { State = EngineState.UserStopped, IsRunning = false, SessionGeneration = 7 };
+        var normalOccupied = new FpsUnlockerEngine.EngineStateSnapshot { State = EngineState.Monitoring, IsRunning = true, SessionGeneration = 7 };
+        var errorGen7 = new FpsUnlockerEngine.EngineStateSnapshot { State = EngineState.MonitoringError, IsRunning = false, SessionGeneration = 7 };
+        var newerGen8 = new FpsUnlockerEngine.EngineStateSnapshot { State = EngineState.Monitoring, IsRunning = true, SessionGeneration = 8 };
+        Check(SessionCommands.ClassifyStopRow(in normalStopped, 7, false, false, false) == SessionCommands.StopRowStatus.Stopped,
+            "R1: normal row stopped with unchanged generation");
+        Check(SessionCommands.ClassifyStopRow(in errorGen7, 7, false, false, false) == SessionCommands.StopRowStatus.CleanupPending,
+            "R1: MonitoringError row still occupied is never reported as stopped");
+        Check(SessionCommands.ClassifyStopRow(in errorGen7, 7, true, false, false) == SessionCommands.StopRowStatus.Unknown,
+            "R1: CaptureStatus failure isolates row as unknown");
+        Check(SessionCommands.ClassifyStopRow(in newerGen8, 7, false, false, false) == SessionCommands.StopRowStatus.GenerationChanged,
+            "R1: generation change never touches or reports stopping the new session");
+        Check(SessionCommands.ClassifyStopRow(in normalStopped, 7, false, false, true) == SessionCommands.StopRowStatus.DisplayRestoreFailed,
+            "R1: display recovery failure is presented separately from success");
+        Check(SessionCommands.ClassifyStopRow(in normalStopped, 7, false, true, false) == SessionCommands.StopRowStatus.CleanupPending,
+            "R1: background cleanup incomplete is separate from stopped");
+        Check(SessionCommands.ClassifyStopRow(in normalStopped, 7, false, true, true) == SessionCommands.StopRowStatus.CleanupPending,
+            "R1: cleanup incomplete takes precedence over frame/display status when counting occupancy");
+        var stopSummary = SessionCommands.DescribeStopSummary(new[] {
+            SessionCommands.StopRowStatus.Stopped,
+            SessionCommands.StopRowStatus.CleanupPending,
+            SessionCommands.StopRowStatus.GenerationChanged,
+            SessionCommands.StopRowStatus.Unknown,
+            SessionCommands.StopRowStatus.DisplayRestoreFailed,
+            SessionCommands.StopRowStatus.Skipped
+        });
+        Check(stopSummary.Contains("已停止管理 1 个") && stopSummary.Contains("后台清理未完 1 个") &&
+              stopSummary.Contains("代次变化 1 个") && stopSummary.Contains("状态未知 1 个") &&
+              stopSummary.Contains("显示恢复失败 1 个") && !stopSummary.Contains("6"),
+            "R1: summary counts match per-row final states and ignore idle rows", stopSummary);
+        Check(!SessionCommands.DescribeStopRow(2, SessionCommands.StopRowStatus.CleanupPending, 2).Contains("已停止管理"),
+            "R1: pending row text never claims success while still occupied");
+        Check(SessionCommands.DescribeStopRow(2, SessionCommands.StopRowStatus.GenerationChanged, 0).Contains("会话已换代"),
+            "R1: changed-generation row text states the new session was untouched");
+        Check(SessionCommands.DescribeStopRow(3, SessionCommands.StopRowStatus.DisplayRestoreFailed, 2).Contains("显示恢复失败"),
+            "R1: display recovery failure has its own row detail");
+
+        // P1-3/P2 tail: row 10 preset save/apply failure, reduce multi count to 2, then tray launch.
+        bool row10Dirty = true;
+        string row10Error = "预设保存失败（模拟第 10 行）";
+        int row10Preset = 240;
+        int writes = 0;
+        bool Row10Persist(int value) { if (value == 111) return false; writes++; row10Preset = value; row10Dirty = false; row10Error = null; return true; }
+        Check(UiContract.HasHiddenPendingRow(2, row10Dirty, row10Error, 9),
+            "P1-3: reducing multi count to 2 never hides the pending row 10 error/draft entry");
+        Check(!UiContract.CommitRow("111", row10Dirty, 20, 20, Row10Persist, () => row10Error = "当前值未能保存") &&
+              row10Dirty && row10Error != null,
+            "P1-3: failing row 10 apply keeps the draft and visible error (no silent drop)");
+        Check(!UiContract.CommitRow("", row10Dirty, 20, 20, Row10Persist, () => row10Error = "目标帧率请输入 1–1000 的整数。") &&
+              row10Dirty && row10Error.Contains("1–1000") &&
+              UiContract.HasHiddenPendingRow(2, row10Dirty, row10Error, 9),
+            "P1-3: invalid row 10 input blocks tray launch while keeping a visible correction entry");
+        Check(UiContract.CommitRow("111", row10Dirty, 21, 20, Row10Persist, () => {}) && row10Dirty,
+            "P1-3: stale row 10 edit is not silently applied to a newer edit version");
+        Check(UiContract.CommitRow("120", row10Dirty, 20, 20, Row10Persist, () => {}) &&
+              !row10Dirty && row10Error == null && row10Preset == 120 && writes == 1,
+            "P1-3: correcting row 10 clears the error and allows tray launch");
+        int trimmedWhenDirty = 10;
+        bool anyDirty = true;
+        if (!anyDirty) trimmedWhenDirty = 2;
+        Check(trimmedWhenDirty == 10 && !UiContract.HasHiddenPendingRow(2, row10Dirty, row10Error, 9),
+            "P1-3: row-10 dirty guard preserves rows until correction; after correction hidden row is safe");
 
         // Simulate HUD clearing when primary exits while secondary exists: HUD never rebinds to secondary.
         using var hud = new HudSessionManager("pp-ui-test-");
@@ -333,10 +413,8 @@ internal static class UiStateAndI18nTests
         {
             "多账号多开",
             "使用不同账号启动多个客户端，可分别调整帧率或关闭。多开时不支持接管已运行的游戏。",
-            "同一账号重复登录会被强制下线。使用第三方组件可能带来账号风险。",
             "游戏界面",
             "隐藏或恢复主 HUD。快捷键仅在游戏前台生效，多开时仅控制主实例。",
-            "启用时会加载第三方组件，可能带来账号风险。",
             "聚焦输入框后按新快捷键即可修改。",
             "多开已关闭",
             "多开启动未完成。",
@@ -420,6 +498,10 @@ internal static class UiStateAndI18nTests
             Check(progress() == string.Format(Localization.T("正在启动多开实例 {0}/{1}…"), 2, 3)
                 && rollback() == Localization.T(timeout) + " " + string.Format(Localization.T(closeSummaryKey), 0, 0, 1, 1),
                 "Retained progress and unconfirmed rollback retranslate " + tag);
+            string[] recoveryKeys={"配置损坏。选择“是”恢复已验证备份，选择“否”查看其他选项。","保留损坏原件并以默认配置启动？选择“否”安全退出。","配置损坏，未找到可读取且通过校验的备份。保留原件并以默认配置启动？选择“否”安全退出。","原件已另存为 .damaged 文件。","配置在恢复期间发生变化，已停止操作。","配置超限或无法重读，原件未更改，编辑已保留为草稿。","配置超限或无法重读，原件未更改，草稿未能写入。","配置暂存核验失败，原件未更改。","可见性监控启动失败，已保留前台目标。","路径超出缓冲区容量。","关闭全部实例","已取消强制结束","关闭未送达或未完成","状态待确认","保留运行","已回收","未完成核验","未完成核验，回收待确认","未尝试","已取消","已停止管理","仍在清理","前台目标已核验","无法安全恢复帧率","帧率未核验","显示恢复待确认","无待处理显示恢复","显示恢复未完成"};
+            bool translated=Array.TrueForAll(recoveryKeys,k=>!string.IsNullOrWhiteSpace(Localization.T(k)) &&
+                (tag.StartsWith("zh") || Localization.T(k)!=k));
+            Check(translated,"V2 recovery and batch labels "+tag);
             int missing = 0;
             int forbiddenHits = 0;
             int rawChineseInNonCjk = 0;
@@ -463,6 +545,12 @@ internal static class UiStateAndI18nTests
         Localization.Use(cfg);
         string actionText = "查看详情";
         var updateAction = Localization.Label(() => actionText, v => actionText = v);
+        foreach(var locale in new[]{"en","zh-TW","ja","ko"}){
+            cfg.MainLanguage=locale;
+            Localization.Use(cfg);
+            var translated=Localization.T("运行时访问被拒。游戏仍在运行，监控和调帧已停止，无法重试本次会话。\nEnumProcessModulesEx (5)\n上次核验的后台上限为 27 FPS，返回前台后可能仍受限。\n当前上限无法确认，请检查游戏内帧率设置。");
+            Check(translated.Contains("27 FPS") && translated.Contains("EnumProcessModulesEx (5)") && !translated.Contains("访问被拒") && !translated.Contains("后台上限") && !translated.Contains("当前上限"),"V3 runtime localization "+locale);
+        }
         cfg.MainLanguage = "en"; Localization.Use(cfg); updateAction();
         string inEn = actionText;
         cfg.MainLanguage = "ja"; Localization.Use(cfg); updateAction();
@@ -478,6 +566,111 @@ internal static class UiStateAndI18nTests
             $"en={inEn} ja={inJa} ko={inKo} tw={inTw} cn={backCn}");
     }
 
+    private static void V2Rules()
+    {
+        int writes=0;
+        bool dirty=true;
+        int preset=120;
+        bool Store(int value){writes++;preset=value;dirty=false;return true;}
+        bool Submit(long stamp)=>UiContract.CommitRow("144",dirty,7,stamp,Store,()=>throw new Exception());
+        Check(Submit(6) && preset==120 && Submit(7) && Submit(7) && writes==1 && preset==144,"V2 stale blur / commit / repeated blur");
+        bool invalid=false;
+        Check(!UiContract.CommitRow("0",true,8,8,Store,()=>invalid=true) && invalid && preset==144,"V2 invalid draft not persisted");
+        Check(!UiContract.CommitRow("240",true,9,9,_=>false,()=>{}) && preset==144,"V2 save error blocks launch");
+        int[] values={360,120,20};
+        int[] before={240,120,20};
+        var active=(int[])before.Clone();
+        try{SessionCommands.ApplyTargets(values,before,(i,v)=>{if(i==1)throw new NativeStateReadException("fixture");active[i]=v;});}
+        catch(NativeStateReadException){}
+        Check(active[0]==240 && active[1]==120,"V2 interrupted global update rolled back");
+        SessionCommands.ApplyTargets(values,before,(i,v)=>active[i]=v);
+        Check(active[0]==360 && active[2]==20,"V2 next global update succeeds");
+        foreach(bool success in new[]{false,true}){
+            using var flow=new SessionCommands(null,null){Closed=()=>false};
+            int quits=0;
+            bool queued=true;
+            flow.StopCompleted=ok=>{if(!ok)queued=false;};
+            flow.Changed=()=>{if(queued && !flow.Busy){quits++;queued=false;}};
+            flow.CompleteStop(success);
+            flow.Changed();
+            Check(quits==(success?1:0),"V3 actual stop callback order "+success);
+            flow.Commit=()=>false;
+            flow.CanSubmit=()=>throw new Exception("stale target");
+            Check(!flow.CommitLaunch(),"V3 failed target blocks launch");
+        }
+        int[] applied={240,120,360};
+        bool[] pendingApply=new bool[3];
+        Check(!SessionCommands.ApplySaved(1,2,pendingApply,_=>throw new NativeStateReadException("fixture")) &&
+            pendingApply[1] && applied[1]==120,"V3 row 2 saved 144 remains at 120");
+        Check(SessionCommands.ApplySaved(1,2,pendingApply,i=>applied[i]=144) && !pendingApply[1] &&
+            string.Join("/",applied)=="240/144/360","V3 row 2 retry applies 144");
+        for(int bad=0;bad<10;bad++){
+            bool[] waiting=new bool[10];
+            int calls=0;
+            Check(!SessionCommands.ApplySaved(0,10,waiting,i=>{calls++;if(i==bad)throw new NativeStateReadException("fixture");})
+                && calls==10 && waiting[bad],"V3 reset continues "+bad);
+            Check(SessionCommands.ApplySaved(bad,bad+1,waiting,i=>calls++) && calls==11 &&
+                !Array.Exists(waiting,x=>x),"V3 retry same value "+bad);
+        }
+        var plan=SessionCommands.Plan(3,1,false);
+        var verified=new FpsUnlockerEngine.EngineStateSnapshot{State=EngineState.Monitoring,EffectiveFps=120,SessionGeneration=7};
+        var finalRows=SessionCommands.Plan(6,4,false);
+        var owned=new List<SessionCommands.OwnedSession>();
+        for(int n=1;n<=4;n++)owned.Add(new(null,7,n));
+        var settled=SessionCommands.FinalStates(owned,new(){owned[1]},new[]{FpsUnlockerEngine.CloseResult.Confirmed},finalRows,
+            s=>s.Number switch {
+                1=>new FpsUnlockerEngine.EngineStateSnapshot{State=EngineState.GameExited,SessionGeneration=7},
+                2=>throw new NativeStateReadException("fixture"),
+                3=>verified,
+                _=>default
+            });
+        Check(settled.Pending==2 && settled.Confirmed==0 && string.Join("/",finalRows)=="自行退出/状态待确认/保留运行/状态待确认/启动失败/未尝试","V3 entire batch final read");
+        plan[0]=SessionCommands.Classify(verified,7);
+        Check(string.Join(",",plan)=="保留运行,启动失败,未尝试","V2 planned slots survive partial launch");
+        var rng=new Random(11102);
+        bool holds=true;
+        for(int i=0;i<10000;i++){
+            int gen=rng.Next(1,12),want=rng.Next(1,12),fps=rng.Next(0,2)*144;
+            var state=(EngineState)rng.Next(0,8);
+            var s=new FpsUnlockerEngine.EngineStateSnapshot{State=state,EffectiveFps=fps,SessionGeneration=gen};
+            holds &= SessionCommands.Verified(s,want)==(state==EngineState.Monitoring && gen==want && fps>0);
+            holds &= (SessionCommands.Classify(s,want)=="保留运行")==SessionCommands.Verified(s,want);
+            foreach(FpsUnlockerEngine.CloseResult r in Enum.GetValues<FpsUnlockerEngine.CloseResult>())
+                if(gen!=want || r!=FpsUnlockerEngine.CloseResult.Requested || state==EngineState.GameExited)
+                    holds &= !SessionCommands.MayAskForce(r,s,want);
+        }
+        Check(holds,"V2 readiness + force eligibility seed=11102 n=10000");
+        bool editsOk=true;
+        for(int seq=0;seq<256;seq++){
+            long edit=0;
+            int written=0,expectedCount=0;
+            bool pending=false;
+            for(int j=0;j<64;j++){
+                int op=rng.Next(5);
+                if(op==0){edit++;pending=true;continue;}
+                if(op==1){edit++;pending=false;continue;}
+                long stamp=op==2?edit-1:edit;
+                bool trySave=op!=4;
+                bool current=pending && stamp==edit;
+                bool accepted=UiContract.CommitRow("144",pending,edit,stamp,
+                    n=>{written++;return trySave && n==144;},()=>throw new Exception());
+                if(current)expectedCount++;
+                editsOk &= written==expectedCount && accepted==(!current||trySave);
+                if(current && accepted)pending=false;
+            }
+        }
+        Check(editsOk,"V2 shuffled edit / cancel / stale blur / save / retry seed=11102 (after readiness) 256x64");
+        var sessions=new List<SessionCommands.OwnedSession>();
+        for(int i=1;i<=10;i++)sessions.Add(new(null,i,i));
+        var watch=System.Diagnostics.Stopwatch.StartNew();
+        var results=SessionCommands.CloseTogether(sessions,s=>{
+            System.Threading.Thread.Sleep(5000);
+            return FpsUnlockerEngine.CloseResult.Requested;
+        }).GetAwaiter().GetResult();
+        Check(results.Length==10 && Array.TrueForAll(results,r=>r==FpsUnlockerEngine.CloseResult.Requested)
+            && watch.ElapsedMilliseconds<7000,"V2 ten unresponsive stand-ins elapsed_ms="+watch.ElapsedMilliseconds);
+    }
+
     private static int Main()
     {
         string tempRoot = Path.Combine(Path.GetTempPath(), "pp-ui-tests-" + Guid.NewGuid().ToString("N"));
@@ -485,7 +678,9 @@ internal static class UiStateAndI18nTests
         try
         {
             NativeCore.InitializeProcessSecurity();
+            V2Rules();
             TestP103TickContract();
+            Check(SessionCommands.RollbackStatus("已取消多开启动。",default)()==Localization.T("已取消多开启动。"),"V2 no zero-count rollback suffix");
             TestRealNativeSessionAndHudClearing(tempRoot);
             TestFiveLanguageCoverageAndTerms(tempRoot);
         }

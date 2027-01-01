@@ -1,0 +1,20 @@
+<linker>
+  <assembly fullname="Microsoft.Windows.SDK.NET">
+    <type fullname="Windows.Foundation.*" preserve="all" />
+    <type fullname="Windows.Graphics.*" preserve="all" />
+    <type fullname="Windows.UI.*" preserve="all" />
+    <type fullname="Windows.System.*" preserve="all" />
+    <type fullname="Windows.Globalization.*" preserve="all" />
+    <type fullname="Windows.ApplicationModel.*" preserve="all" />
+    <type fullname="Windows.Storage.*" preserve="all" />
+    <type fullname="Windows.Data.*" preserve="all" />
+    <type fullname="ABI.Windows.Foundation.*" preserve="all" />
+    <type fullname="ABI.Windows.Graphics.*" preserve="all" />
+    <type fullname="ABI.Windows.UI.*" preserve="all" />
+    <type fullname="ABI.Windows.System.*" preserve="all" />
+    <type fullname="ABI.Windows.Globalization.*" preserve="all" />
+    <type fullname="ABI.Windows.ApplicationModel.*" preserve="all" />
+    <type fullname="ABI.Windows.Storage.*" preserve="all" />
+    <type fullname="ABI.Windows.Data.*" preserve="all" />
+  </assembly>
+</linker>

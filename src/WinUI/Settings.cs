@@ -75,14 +75,14 @@ public sealed partial class StandardWindow
                 if(group==OptionGroup.Display?displayPending:backgroundPending)SavePage(group);
             };
         }
-        foreach(var box in new[]{Custom,Desktop,Lower,AutoClose})
+        foreach(var box in new[]{Custom,Desktop,Lower,AutoClose,FpsAgent})
             box.Click+=(_,_)=>{
                 if(!ready||closing||closed||fillingOptions)return;
                 if(box==Custom)liveEdits.EditCustomMode(box.IsChecked==true);
                 else if(box==Desktop)liveEdits.EditChangeDesktop(box.IsChecked==true);
                 else if(box==Lower)liveEdits.EditReduceBackground(box.IsChecked==true);
-                else liveEdits.EditAutoClose(box.IsChecked==true);
-                SavePage(box==Lower?OptionGroup.Background:(box==AutoClose?OptionGroup.Automation:OptionGroup.Display));
+                else if(box==AutoClose)liveEdits.EditAutoClose(box.IsChecked==true);
+                SavePage(box==Lower?OptionGroup.Background:(box==Custom||box==Desktop?OptionGroup.Display:OptionGroup.Automation));
             };
         foreach(var list in new[]{Mode,Screen,Priority})
             list.SelectionChanged+=(_,_)=>{
@@ -165,6 +165,7 @@ public sealed partial class StandardWindow
             {
                 Priority.SelectedIndex=config.Priority+1;
                 AutoClose.IsChecked=config.AutoClose;
+                FpsAgent.IsChecked=config.FpsAgent;
             }
             UpdateOptionControls();
             liveEdits.ClearGroup(ToRetryTarget(group));
@@ -232,6 +233,7 @@ public sealed partial class StandardWindow
             if(Priority.SelectedIndex is <0 or >2)return "设置超出允许范围。";
             value.Priority=Priority.SelectedIndex-1;
             value.AutoClose=AutoClose.IsChecked==true;
+            value.FpsAgent=FpsAgent.IsChecked==true;
             return null;
         }
         int w=config.Width,h=config.Height,rate=config.Refresh;
@@ -261,7 +263,8 @@ public sealed partial class StandardWindow
            draft.Width!=config.Width||draft.Height!=config.Height||draft.Refresh!=config.Refresh||
            draft.CustomMode!=config.CustomMode||draft.ChangeDesktop!=config.ChangeDesktop||
            draft.Priority!=config.Priority||draft.ReduceBackground!=config.ReduceBackground||
-           draft.AutoClose!=config.AutoClose||draft.BackgroundFps!=config.BackgroundFps)
+           draft.AutoClose!=config.AutoClose||draft.BackgroundFps!=config.BackgroundFps||
+           draft.FpsAgent!=config.FpsAgent)
         {
             using var before=config.Snapshot();
             Trace("options-request");
