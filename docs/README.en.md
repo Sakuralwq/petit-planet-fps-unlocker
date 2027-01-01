@@ -4,7 +4,7 @@
 
 | Task | Start here |
 | --- | --- |
-| First launch | [Choose a package](setup.en.md) · [Check runtimes](setup.en.md#requirements) · [Verify the download](setup.en.md#verify) |
+| First launch | [Choose a package](setup.en.md) · [Check runtimes](setup.en.md#requirements) |
 | Upgrade | [Migrate settings](settings.en.md#migrate) · [Upgrade or move the installation](setup.en.md#upgrade) |
 | Adjust FPS and display | [Presets and exact input](settings.en.md#fps) · [Built-in FPS agent](settings.en.md#fps) · [Settings reference](settings.en.md#keys) |
 | Troubleshoot | [FPS and tearing](faq.en.md#fps) · [Permissions and startup](faq.en.md#launch) · [Monitoring errors](faq.en.md#monitor) |

@@ -28,7 +28,7 @@ Check the tray first. Launching again requests the existing window. If the tray 
 
 ### What do errors 5 and 740 mean?
 
-Error 5 means access denied. Error 740 requires elevation. Stop and check [file provenance and checksums](setup.en.md#verify) and permissions. Start normally and only run as administrator if you trust the file and need elevation. System protection can also block access. With the built-in FPS agent enabled, it maintains the cap inside the game process. With it disabled, runtime access denial stops external FPS writes.
+Error 5 means access denied. Error 740 requires elevation. Stop and check the file source and permissions. Start normally and only run as administrator if you trust the file and need elevation. System protection can also block access. With the built-in FPS agent enabled, it maintains the cap inside the game process. With it disabled, runtime access denial stops external FPS writes.
 
 <a id="monitor"></a>
 

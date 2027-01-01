@@ -2,7 +2,7 @@
 
 [Home](../README.en.md) · [All guides](README.en.md) · [简体中文](setup.md)
 
-Download one package and `SHA256SUMS.txt` from the [v1.1.1 release](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/tag/v1.1.1). Exit the current instance from the tray before switching editions.
+Download one package from the [v1.1.1 release](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/tag/v1.1.1). Exit the current instance from the tray before switching editions.
 
 | Goal | File | How to start |
 | --- | --- | --- |
@@ -27,18 +27,6 @@ Download one package and `SHA256SUMS.txt` from the [v1.1.1 release](https://gith
 Windows App Runtime 2.7.2 was tested. The minimum patch version is unknown.
 
 Setup checks runtimes for your account. If .NET is missing, it may offer to download the Desktop Runtime, which includes the required components. For offline setup or failed detection, use a connected device to obtain the [pinned installers](../installer/Dependencies.md). Check their hashes and signatures, install the missing runtimes and restart if prompted.
-
-<a id="verify"></a>
-
-## Verify your download
-
-Open PowerShell in the download folder. Replace the installer name below with the file you downloaded.
-
-```powershell
-Get-FileHash -Algorithm SHA256 .\PetitPlanetFpsUnlocker-v1.1.1-Setup-x64.exe
-```
-
-Compare the full `Hash` with the entry for that filename in `SHA256SUMS.txt`. Run the file only if they match. If they differ, check the version and download it again.
 
 <a id="upgrade"></a>
 

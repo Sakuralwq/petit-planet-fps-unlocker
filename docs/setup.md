@@ -2,7 +2,7 @@
 
 [项目首页](../README.md) · [文档目录](README.md) · [English](setup.en.md)
 
-从 [v1.1.1 发行页](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/tag/v1.1.1) 下载一个程序包和 `SHA256SUMS.txt`。切换版本前，先右键托盘图标退出当前程序。
+从 [v1.1.1 发行页](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/tag/v1.1.1) 下载一个程序包。切换版本前，先右键托盘图标退出当前程序。
 
 | 需求 | 下载文件 | 启动方式 |
 | --- | --- | --- |
@@ -27,18 +27,6 @@
 Windows App Runtime 已验证版本为 2.7.2，最低补丁版本尚未确定。
 
 安装向导会检测当前用户的运行库。缺少 .NET 时，经确认后可能下载包含所需组件的 Desktop Runtime。离线安装或检测失败时，请在联网设备上按[依赖清单](../installer/Dependencies.md)下载，核对摘要和签名后安装。若提示重启，请先重启再试。
-
-<a id="verify"></a>
-
-## 核对下载文件
-
-在下载目录打开 PowerShell。以下以安装版为例，其他版本请换成对应文件名。
-
-```powershell
-Get-FileHash -Algorithm SHA256 .\PetitPlanetFpsUnlocker-v1.1.1-Setup-x64.exe
-```
-
-将 `Hash` 与 `SHA256SUMS.txt` 中同名文件的摘要逐位比较。一致后再运行。若不一致，请重新下载并核对版本。
 
 <a id="upgrade"></a>
 
