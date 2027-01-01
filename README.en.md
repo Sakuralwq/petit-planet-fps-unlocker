@@ -4,7 +4,7 @@
 
 <h1 align="center">PetitPlanet FPS Unlocker</h1>
 
-![Release](https://img.shields.io/github/v/release/Sakuralwq/petit-planet-fps-unlocker) ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-brightgreen) ![License](https://img.shields.io/badge/License-MIT-68217A) ![Language](https://img.shields.io/badge/Language-Rust-DEA584)
+![Release](https://img.shields.io/github/v/release/Sakuralwq/petit-planet-fps-unlocker) ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-brightgreen) ![License](https://img.shields.io/badge/License-MIT-68217A) ![Language](https://img.shields.io/badge/Language-Rust-orange)
 
 [简体中文](README.md) · English · [v1.1.1](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/tag/v1.1.1)
 
