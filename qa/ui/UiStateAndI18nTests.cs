@@ -671,99 +671,6 @@ internal static class UiStateAndI18nTests
             && watch.ElapsedMilliseconds<7000,"V2 ten unresponsive stand-ins elapsed_ms="+watch.ElapsedMilliseconds);
     }
 
-    private static void TestAutomationRecovery(string root)
-    {
-        AppLifetime.Isolate(root);
-        using var cfg=AppConfig.LoadInteractive(null,out _);
-        foreach(bool initial in new[]{true,false})
-        foreach(int mask in new[]{1,2,3,4,5,6,7})
-        {
-            cfg.FpsAgent=initial; cfg.AutoClose=initial; cfg.Priority=0;
-            if(!cfg.Save(out string error)) throw new IOException(error);
-            using var desired=cfg.Snapshot();
-            if((mask&1)!=0)desired.FpsAgent=!initial;
-            if((mask&2)!=0)desired.AutoClose=!initial;
-            if((mask&4)!=0)desired.Priority=1;
-            var patch=new PendingOptionPatch();
-            using(var held=File.Open(AppLifetime.ConfigPath+".lock",FileMode.OpenOrCreate,FileAccess.Write,FileShare.None))
-            {
-                if(cfg.SaveOptions(desired,out _))throw new Exception("lock was ignored");
-                patch.RecordAutomation(cfg,desired);
-            }
-            bool Matches(AppConfig c)=>c.FpsAgent==desired.FpsAgent && c.AutoClose==desired.AutoClose && c.Priority==desired.Priority;
-            using var draft=cfg.Snapshot();
-            patch.ApplyAll(draft,out _);
-            bool built=patch.TryBuildCandidate(RetryTarget.Automation,cfg,out var candidate,out _);
-            using(candidate)
-            {
-                bool ok=patch.NextTarget==RetryTarget.Automation && Matches(draft) && built && Matches(candidate) && cfg.SaveOptions(candidate,out error);
-                using var disk=AppConfig.LoadInteractive(null,out _);
-                Check(ok && Matches(disk),"v112 automation lock/retry/draft/reopen "+initial+"/"+mask,error);
-            }
-            var live=new LiveOptionEdits();
-            live.EditFpsAgent(initial);
-            live.ApplyTo(draft,out _);
-            Check(draft.FpsAgent==initial && live.HasAutomation,"v112 newer live edit wins "+mask);
-            live.ClearGroup(RetryTarget.Automation);
-            Check(!live.HasAutomation,"v112 live clear "+mask);
-            patch.Clear(RetryTarget.Automation);
-            Check(!patch.HasAny,"v112 automation clear group "+mask);
-        }
-        foreach(bool initial in new[]{true,false})
-        {
-            using var current=AppConfig.LoadInteractive(null,out _);
-            current.FpsAgent=initial; current.Priority=0;
-            if(!current.Save(out string error))throw new IOException(error);
-            using var desired=current.Snapshot();
-            desired.FpsAgent=!initial;desired.Priority=1;
-            var patch=new PendingOptionPatch();
-            patch.RecordAutomation(current,desired);
-            var live=new LiveOptionEdits();
-            live.EditFpsAgent(initial);
-            Check(patch.ClearMatchingLiveFields(RetryTarget.Automation,live,current,current),"v112 explicit revert removes only FPS toggle");
-            using var rebuilt=current.Snapshot();
-            patch.ApplyAll(rebuilt,out _);
-            Check(rebuilt.Priority==1 && rebuilt.FpsAgent==initial,"v112 preserve sibling edit");
-            File.AppendAllText(AppLifetime.ConfigPath,"ExternalField=Keep\r\n");
-            string external=File.ReadAllText(AppLifetime.ConfigPath);
-            Check(!current.SaveOptions(desired,out _) && File.ReadAllText(AppLifetime.ConfigPath)==external,
-                "v112 external revision never overwritten");
-            using var reload=AppConfig.LoadInteractive(null,out _);
-            Check(reload.FpsAgent==initial,"v112 external reopen");
-
-        }
-    }
-
-    private static void TestOverviewAndBounds()
-    {
-        Check(UiContract.RestoreBounds(-1920,0,40,0,1880,1080,1,(-1920,20,900,650))==(-1880,20,900,650),"v112 left display and taskbar");
-        Check(UiContract.RestoreBounds(0,-1080,0,30,1920,1050,1,(80,-1080,900,600))==(80,-1050,900,600),"v112 top display and taskbar");
-        Check(UiContract.RestoreBounds(1920,0,0,0,2560,1440,1.5,(2200,200,800,500))==(2200,200,975,675),"v112 right mixed DPI");
-        Check(UiContract.RestoreBounds(0,0,0,0,1920,1080,1,null)==(510,180,900,720),"v112 removed display");
-        string Limit(int global,int current,int bg)
-        {
-            var snap=new FpsUnlockerEngine.EngineStateSnapshot{State=EngineState.Monitoring,IsRunning=true,
-                TargetFps=current,EffectiveFps=120,SessionBackground=bg};
-            return SessionView.FromSnapshot(in snap,true,true,false,global).Background;
-        }
-        Check(Limit(120,20,30)=="20 FPS" && Limit(30,120,60)=="60 FPS","v112 primary limit, not global");
-        Check(Limit(120,120,30)=="30 FPS" && Limit(30,120,0)=="—" && Limit(30,0,60)=="—","v112 follow, disabled and unknown");
-        Check(Limit(20,144,60)=="60 FPS","v112 unapplied config is not the live target");
-    }
-
-    private static void TestInstanceResolution()
-    {
-        var apply=new bool[10];
-        bool Done(int failed=0,bool external=false,bool blocked=false,bool pending=false,bool dirty=false)=>
-            UiContract.CanResolveSave(external,blocked,pending,dirty,failed,apply);
-        Check(!Done(3)&&!Done(2)&&Done(),"v112 two failures resolve separately or reset all");
-        Check(!Done(external:true)&&!Done(blocked:true)&&!Done(pending:true)&&!Done(dirty:true),"v112 independent save blockers");
-        apply[1]=true;
-        Check(!Done(),"v112 saved but not yet applied");
-        apply[1]=false;
-        Check(Done(),"v112 successful apply after retry");
-    }
-
     private static int Main()
     {
         string tempRoot = Path.Combine(Path.GetTempPath(), "pp-ui-tests-" + Guid.NewGuid().ToString("N"));
@@ -771,9 +678,6 @@ internal static class UiStateAndI18nTests
         try
         {
             NativeCore.InitializeProcessSecurity();
-            TestAutomationRecovery(tempRoot);
-            TestInstanceResolution();
-            TestOverviewAndBounds();
             V2Rules();
             TestP103TickContract();
             Check(SessionCommands.RollbackStatus("已取消多开启动。",default)()==Localization.T("已取消多开启动。"),"V2 no zero-count rollback suffix");

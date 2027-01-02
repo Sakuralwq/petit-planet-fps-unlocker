@@ -38,11 +38,11 @@ internal sealed record LogRow(string Source, string Date, string Version, string
         return Text;
     }
 
-    internal string MatchText(string level, string date, string version, string query, Func<string, string> translate = null, string cachedDisplay = null)
+    internal string MatchText(string level, string date, string version, string query, Func<string, string> translate = null)
     {
         if ((level.Length != 0 && Level != level) || !Date.StartsWith(date, StringComparison.Ordinal) ||
             !Version.Contains(version, StringComparison.OrdinalIgnoreCase)) return null;
-        string display = cachedDisplay ?? FormatLocalized(translate);
+        string display = FormatLocalized(translate);
         return query.Length == 0 || Text.Contains(query, StringComparison.OrdinalIgnoreCase) ||
             (!ReferenceEquals(display, Text) && display.Contains(query, StringComparison.OrdinalIgnoreCase))
             ? display : null;

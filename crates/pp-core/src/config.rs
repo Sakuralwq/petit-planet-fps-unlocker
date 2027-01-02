@@ -396,10 +396,7 @@ pub fn parse_lines(content: &str, cfg: &mut AppConfig) -> (bool, i32) {
         let val = line[eq + 1..].trim();
         match key {
             "GamePath" => {
-                if val.is_empty() {
-                    cfg.game_path.clear();
-                    valid_count += 1;
-                } else if cfg.set_game_path(val) {
+                if val.is_empty() || cfg.set_game_path(val) {
                     valid_count += 1;
                 } else {
                     has_invalid = true;
@@ -597,22 +594,6 @@ mod tests {
         assert_eq!(reloaded.target_fps, 240);
         assert_eq!(reloaded.window_mode, WindowMode::Borderless);
         assert_eq!(reloaded.extra, "FutureKey=KeepValue\r\n");
-    }
-
-    #[test]
-    fn v112_duplicate_path_last_value_wins() {
-        let good = r"C:\Game\PetitPlanet.exe";
-        for (first, last, expected, invalid) in [
-            (good, "", "", false),
-            ("", good, good, false),
-            (good, "wrong", "", true),
-            (good, "   ", "", false),
-        ] {
-            let text = format!("\u{FEFF}GamePath={first}\nFutureKey=Keep\nGamePath={last}\n");
-            let (mut cfg, bad, _) = AppConfig::parse_ini(&text);
-            assert_eq!((cfg.game_path.as_str(), bad), (expected, invalid));
-            assert!(cfg.serialize_to_ini().contains("FutureKey=Keep"));
-        }
     }
 
     #[test]

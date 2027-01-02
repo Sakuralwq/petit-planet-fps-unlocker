@@ -75,26 +75,6 @@ namespace PetitPlanetFpsUnlocker
             bool anyOccupied, bool stopping, bool pending) =>
             primaryCanEdit && !(multiInstance && anyOccupied) && !stopping && !pending;
 
-        // WorkArea is relative to OuterBounds. Persisted coordinates and AppWindow use screen pixels.
-        internal static (int X,int Y,int Width,int Height) RestoreBounds(
-            int originX,int originY,int workX,int workY,int width,int height,double scale,
-            (int X,int Y,int Width,int Height)? saved)
-        {
-            int left=originX+workX,top=originY+workY;
-            if(saved is { } rect)
-            {
-                int w=Math.Min(width,Math.Max((int)(650*scale),rect.Width));
-                int h=Math.Min(height,Math.Max((int)(450*scale),rect.Height));
-                return (Math.Clamp(rect.X,left,left+width-w),Math.Clamp(rect.Y,top,top+height-h),w,h);
-            }
-            int cw=Math.Min(width,(int)(900*scale)),ch=Math.Min(height,(int)(720*scale));
-            return (left+(width-cw)/2,top+(height-ch)/2,cw,ch);
-        }
-
-        internal static bool CanResolveSave(bool external, bool blocked, bool pending, bool dirty,
-            int failedRows, bool[] pendingApply) =>
-            !external && !blocked && !pending && !dirty && failedRows == 0 && !Array.Exists(pendingApply, x => x);
-
         internal static bool ShouldShowRetryLaunch(bool multiInstance, bool primaryFailed, bool primaryCanLaunch) =>
             !multiInstance && primaryFailed && primaryCanLaunch;
 
@@ -186,7 +166,6 @@ namespace PetitPlanetFpsUnlocker
 
         private int? priority;
         private bool? autoClose;
-        private bool? fpsAgent;
 
         private bool? autoAttach;
 
@@ -196,7 +175,7 @@ namespace PetitPlanetFpsUnlocker
 
         internal bool HasDisplay { get { return monitorId != null || windowMode.HasValue || customMode.HasValue || width.HasValue || height.HasValue || refresh.HasValue || changeDesktop.HasValue; } }
         internal bool HasBackground { get { return reduceBackground.HasValue || backgroundFps.HasValue; } }
-        internal bool HasAutomation { get { return priority.HasValue || autoClose.HasValue || fpsAgent.HasValue; } }
+        internal bool HasAutomation { get { return priority.HasValue || autoClose.HasValue; } }
         internal bool HasAutoAttach { get { return autoAttach.HasValue; } }
         internal bool HasPreferences { get { return minimizeOnLaunch.HasValue || minimizeToTrayOnClose.HasValue; } }
         internal bool HasDraft { get { return hasDraft; } }
@@ -237,7 +216,6 @@ namespace PetitPlanetFpsUnlocker
         {
             if (desired.Priority != baseline.Priority) priority = desired.Priority;
             if (desired.AutoClose != baseline.AutoClose) autoClose = desired.AutoClose;
-            if (desired.FpsAgent != baseline.FpsAgent) fpsAgent = desired.FpsAgent;
         }
 
         internal void RecordAutoAttach(bool desired) { autoAttach = desired; }
@@ -262,7 +240,7 @@ namespace PetitPlanetFpsUnlocker
                     reduceBackground = null; backgroundFps = null;
                     break;
                 case RetryTarget.Automation:
-                    priority = null; fpsAgent = autoClose = null;
+                    priority = null; autoClose = null;
                     break;
                 case RetryTarget.AutoAttach:
                     autoAttach = null;
@@ -300,7 +278,6 @@ namespace PetitPlanetFpsUnlocker
             {
                 if (saved.Priority != baseline.Priority && priority.HasValue) { priority = null; cleared = true; }
                 if (saved.AutoClose != baseline.AutoClose && autoClose.HasValue) { autoClose = null; cleared = true; }
-                if (saved.FpsAgent != baseline.FpsAgent && fpsAgent.HasValue) { fpsAgent = null; cleared = true; }
                 return cleared;
             }
             Clear(target);
@@ -343,7 +320,6 @@ namespace PetitPlanetFpsUnlocker
             {
                 if (live.HasPriority && committed.Priority == trusted.Priority && priority.HasValue) { priority = null; cleared = true; }
                 if (live.HasAutoClose && committed.AutoClose == trusted.AutoClose && autoClose.HasValue) { autoClose = null; cleared = true; }
-                if (live.HasFpsAgent && committed.FpsAgent == trusted.FpsAgent && fpsAgent.HasValue) { fpsAgent = null; cleared = true; }
                 return cleared;
             }
             return false;
@@ -411,7 +387,6 @@ namespace PetitPlanetFpsUnlocker
                 }
                 candidate.Priority = pri;
                 candidate.AutoClose = autoClose ?? candidate.AutoClose;
-                candidate.FpsAgent = fpsAgent ?? candidate.FpsAgent;
                 return true;
             }
             if (target == RetryTarget.AutoAttach)
@@ -477,7 +452,6 @@ namespace PetitPlanetFpsUnlocker
                     {
                         target.Priority = merged.Priority;
                         target.AutoClose = merged.AutoClose;
-                        target.FpsAgent = merged.FpsAgent;
                     }
                     else if (g == RetryTarget.AutoAttach)
                     {
@@ -526,9 +500,7 @@ namespace PetitPlanetFpsUnlocker
         private bool hasPriority;
         private int priority;
         private bool hasAutoClose;
-        private bool hasFpsAgent;
         private bool autoClose;
-        private bool fpsAgent;
 
         internal bool HasMonitorId { get { return hasMonitorId; } }
         internal bool HasWindowMode { get { return hasWindowMode; } }
@@ -541,10 +513,9 @@ namespace PetitPlanetFpsUnlocker
         internal bool HasBackgroundFps { get { return hasBackgroundFps; } }
         internal bool HasPriority { get { return hasPriority; } }
         internal bool HasAutoClose { get { return hasAutoClose; } }
-        internal bool HasFpsAgent { get { return hasFpsAgent; } }
         internal bool HasDisplay { get { return hasMonitorId || hasWindowMode || hasCustomMode || hasWidth || hasHeight || hasRefresh || hasChangeDesktop; } }
         internal bool HasBackground { get { return hasReduceBackground || hasBackgroundFps; } }
-        internal bool HasAutomation { get { return hasPriority || hasAutoClose || hasFpsAgent; } }
+        internal bool HasAutomation { get { return hasPriority || hasAutoClose; } }
         internal bool HasAny { get { return HasDisplay || HasBackground || HasAutomation; } }
 
         internal void EditMonitorId(string value) { hasMonitorId = true; monitorId = value; }
@@ -560,7 +531,6 @@ namespace PetitPlanetFpsUnlocker
 
         internal void EditPriority(int value) { hasPriority = true; priority = value; }
         internal void EditAutoClose(bool value) { hasAutoClose = true; autoClose = value; }
-        internal void EditFpsAgent(bool value) { hasFpsAgent = true; fpsAgent = value; }
 
         internal void ClearGroup(RetryTarget target)
         {
@@ -576,7 +546,7 @@ namespace PetitPlanetFpsUnlocker
             }
             else if (target == RetryTarget.Automation)
             {
-                hasPriority = hasFpsAgent = hasAutoClose = false;
+                hasPriority = hasAutoClose = false;
             }
         }
 
@@ -621,7 +591,6 @@ namespace PetitPlanetFpsUnlocker
                     else errors.Add("设置超出允许范围。");
                 }
                 if (hasAutoClose) draft.AutoClose = autoClose;
-                if (hasFpsAgent) draft.FpsAgent = fpsAgent;
             }
 
             if (HasDisplay)
@@ -702,12 +671,6 @@ namespace PetitPlanetFpsUnlocker
         internal WindowVisibility VisibilityState;
         internal int EffectiveBackgroundLimit;
         internal bool Working, Running, Failed, CanLaunch, CanAttach, CanEnd, CanEdit;
-        internal static SessionView FromSnapshot(in FpsUnlockerEngine.EngineStateSnapshot eng,
-            bool configured,bool ready,bool busy,int global) =>
-            Map(eng.State,configured,ready,busy,eng.IsRunning,eng.CanRetryMonitoring,
-                eng.EffectiveFps,eng.ActivePid,eng.Visibility,eng.SessionBackground,
-                eng.IsRunning ? eng.TargetFps : global);
-
         internal static SessionView Map(EngineState state, bool configured, bool ready, bool busy,
             bool running, bool retry, int confirmed, uint pid, WindowVisibility visibility, int background, int target)
         {
@@ -738,7 +701,7 @@ namespace PetitPlanetFpsUnlocker
                     "可见" : visibility == WindowVisibility.NotVisible ? "不可见" : "未知",
                 VisibilityState = visibility,
                 EffectiveBackgroundLimit = active ? background : 0,
-                Background = active && background > 0 && AppConfig.IsValidFps(target) ? Math.Min(target, background) + " FPS" : "—",
+                Background = active && background > 0 ? Math.Min(target, background) + " FPS" : "—",
                 CanLaunch = free && configured || failed && retry && !working,
                 CanAttach = free, CanEnd = (failed || running || pending) && state != EngineState.Disposing,
                 CanEdit = free

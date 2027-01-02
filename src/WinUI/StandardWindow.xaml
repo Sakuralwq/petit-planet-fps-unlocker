@@ -59,7 +59,7 @@
                     <Border Style="{StaticResource Surface}">
                         <Grid ColumnDefinitions="*,Auto">
                             <StackPanel Spacing="4">
-                                <TextBlock x:Name="HomeTargetLabel" Text="目标帧率" Style="{StaticResource Heading}"/>
+                                <TextBlock Text="目标帧率" Style="{StaticResource Heading}"/>
                                 <TextBlock x:Name="HomeValue" FontSize="40" FontWeight="SemiBold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" AutomationProperties.AutomationId="HomeValue"/>
                             </StackPanel>
                             <Button Grid.Column="1" Click="EditTarget" Content="调整帧率" AutomationProperties.AutomationId="GoRate"/>

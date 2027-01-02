@@ -124,7 +124,7 @@ public sealed partial class StandardWindow
             config.UnlockMultiInstance = previous;
             fillingMulti = true; MultiUnlock.IsOn = previous; fillingMulti = false;
             if (IsExternalConflict(config, error)) failedExternalConflict = true;
-            OptionFailure(Localization.T("未保存，请重新选择。")+" "+Localization.T(error));
+            OptionFailure(error);
             return;
         }
         commands.Cancel();
@@ -157,7 +157,7 @@ public sealed partial class StandardWindow
             config.MultiInstanceCount = previous;
             fillingMulti = true; MultiCount.SelectedIndex = Math.Clamp(previous, 1, 10) - 1; fillingMulti = false;
             if (IsExternalConflict(config, error)) failedExternalConflict = true;
-            OptionFailure(Localization.T("未保存，请重新选择。")+" "+Localization.T(error));
+            OptionFailure(error);
             return;
         }
         pendingExits.Clear();
@@ -446,11 +446,7 @@ public sealed partial class StandardWindow
             if(e.Key==VirtualKey.Escape) {
                 e.Handled=true;
                 row.Edit++; row.Dirty=false; row.InputError=null;row.Hint.Visibility=Visibility.Collapsed;
-                GuardState(()=>{
-                    ShowPreset(row,config.Preset(index),config.TargetFps);
-                    failedRows&=~(1<<index);
-                    if(conflict)OptionsSaved(RetryTarget.None);
-                });
+                GuardState(()=>ShowPreset(row,config.Preset(index),config.TargetFps));
             } else if(e.Key==VirtualKey.Enter) {
                 e.Handled=true;
                 GuardState(()=>ApplyInstanceTarget(index));
@@ -494,8 +490,6 @@ public sealed partial class StandardWindow
         if(!config.Save(out string error))
         {
             for(int i=start;i<end;i++) config.Preset(i,original[i]);
-            for(int i=start;i<end;i++)
-                if(index>=0 || original[i]!=value) failedRows|=1<<i;
             if(index>=0){
                 var failed=multiRows[index];
                 failed.InputError=error;
@@ -507,7 +501,6 @@ public sealed partial class StandardWindow
             return false;
         }
         for(int i=start;i<end;i++) {
-            failedRows&=~(1<<i);
             if(i<multiRows.Count){
                 var row=multiRows[i];
                 row.Edit++; row.Dirty=false;
@@ -516,8 +509,8 @@ public sealed partial class StandardWindow
             }
         }
         bool applied=commands.ApplySaved(start,end);
-        OptionsSaved(RetryTarget.None);
         if(config.LastSaveOutcome==AppConfig.SaveOutcome.CommittedCleanupFailed) Status(config.LastCleanupWarning,false,true);
+        Render();
         return applied;
     }
 
@@ -527,7 +520,7 @@ public sealed partial class StandardWindow
         var row=multiRows[index];
         if(!row.Dirty && commands.PendingApply[index]){
             bool ok=commands.ApplySaved(index,index+1);
-            OptionsSaved(RetryTarget.None);
+            Render();
             return ok;
         }
         return UiContract.CommitRow(row.Target.Text,row.Dirty,row.Edit,row.Edit,
@@ -618,8 +611,6 @@ public sealed partial class StandardWindow
         SetVisibility(GoToRate, multi ? Visibility.Visible : Visibility.Collapsed);
         int needed=Math.Max(multiRows.FindLastIndex(r=>r.Dirty || r.InputError!=null),
             Array.FindLastIndex(commands.PendingApply,x=>x))+1;
-        // A failed "follow" or reset can survive row trimming or a new session.
-        if(failedRows!=0)needed=Math.Max(needed,int.Log2(failedRows)+1);
         SetVisibility(MultiManagement,multi || needed>0 ? Visibility.Visible : Visibility.Collapsed);
         SetVisibility(StopInstances,occupied && multi ? Visibility.Visible : Visibility.Collapsed);
         SetEnabled(StopInstances,!busy && !Demo);

@@ -1,5 +1,5 @@
 #![windows_subsystem = "windows"]
-//! PetitPlanetFpsUnlocker Lite (v1.1.2) — Pure Rust + windows-sys + native Win32 UI.
+//! PetitPlanetFpsUnlocker Lite (v1.1.1) — Pure Rust + windows-sys + native Win32 UI.
 //! Zero .NET, zero C#, zero WinForms, zero third-party GUI crates, zero HUD code.
 
 mod i18n;

@@ -2,13 +2,13 @@
 
 [Home](../README.en.md) · [All guides](README.en.md) · [简体中文](setup.md)
 
-Download one package from the [v1.1.2 release](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/tag/v1.1.2). Exit the current instance from the tray before switching editions.
+Download one package from the [v1.1.1 release](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/tag/v1.1.1). Exit the current instance from the tray before switching editions.
 
 | Goal | File | How to start |
 | --- | --- | --- |
-| Install Standard for your account | `PetitPlanetFpsUnlocker-v1.1.2-Setup-x64.exe` | Run the wizard. Desktop shortcuts are optional. |
-| Run Lite directly | `PetitPlanetFpsUnlocker-v1.1.2-Lite-x64.exe` | Open the single executable. |
-| Use portable Standard | `PetitPlanetFpsUnlocker-v1.1.2-x64.zip` | Extract everything into a separate folder. Keep all files together and run `PetitPlanetFpsUnlocker.exe`. |
+| Install Standard for your account | `PetitPlanetFpsUnlocker-v1.1.1-Setup-x64.exe` | Run the wizard. Desktop shortcuts are optional. |
+| Run Lite directly | `PetitPlanetFpsUnlocker-v1.1.1-Lite-x64.exe` | Open the single executable. |
+| Use portable Standard | `PetitPlanetFpsUnlocker-v1.1.1-x64.zip` | Extract everything into a separate folder. Keep all files together and run `PetitPlanetFpsUnlocker.exe`. |
 
 <a id="requirements"></a>
 
@@ -18,11 +18,11 @@ Download one package from the [v1.1.2 release](https://github.com/Sakuralwq/peti
 |---|---|
 | Lite (v1.0.3 and v1.0.4) | Windows x64 and [.NET Framework 4.8](https://dotnet.microsoft.com/en-us/download/dotnet-framework/net48) |
 | Lite (v1.1.0) | Windows x64 · Native Rust and Win32 executable, no .NET required |
-| Lite (v1.1.2) | Windows x64 · Native Rust and Win32 executable, no .NET required |
+| Lite (v1.1.1) | Windows x64 · Native Rust and Win32 executable, no .NET required |
 | Standard (v1.0.3) | Windows 10 build 19041+ x64, [.NET 10 Desktop Runtime x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) and [Windows App Runtime x64](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/downloads) |
 | Standard Setup and ZIP (v1.0.4) | Windows 10 build 19041+ x64, [.NET 10 Runtime x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) and [Windows App Runtime x64](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/downloads) |
 | Standard Setup and ZIP (v1.1.0) | Windows 10 build 19041+ x64, [.NET 10 Runtime x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) and [Windows App Runtime x64](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/downloads) |
-| Standard Setup and ZIP (v1.1.2) | Windows 10 build 19041+ x64, [.NET 10 Runtime x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) and [Windows App Runtime x64](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/downloads) |
+| Standard Setup and ZIP (v1.1.1) | Windows 10 build 19041+ x64, [.NET 10 Runtime x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) and [Windows App Runtime x64](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/downloads) |
 
 Windows App Runtime 2.7.2 was tested. The minimum patch version is unknown.
 

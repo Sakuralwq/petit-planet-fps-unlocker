@@ -20,7 +20,7 @@ static SEQ: AtomicU32 = AtomicU32::new(1);
 
 fn status_for(pid: u32, created: u64, phase: &str, error: &str) -> String {
     format!(
-        "agent=PetitPlanetHudAgent-1.1.2\n\
+        "agent=PetitPlanetHudAgent-1.1.1\n\
          session_pid={pid}\n\
          session_created={created}\n\
          phase={phase}\n\

@@ -2,20 +2,6 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范，版本号遵循 [语义化版本 (Semantic Versioning)](https://semver.org/lang/zh-CN/)。
 
-## [1.1.2](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/tag/v1.1.2) - 2027-01-02
-
-- 标准版保留帧率代理开关的重试和草稿；逐实例设置重试成功后，若无其他冲突或待处理项，恢复启动。
-- 修正原始帧率值为 -1 时的处理和最小化、恢复事件订阅。连续异常读数按实际经过时间判断。约 85 秒监控中断（#1/#2）待受影响环境复测确认。
-- Lite 合并连续步进保存，管理期间暂停自动发现。两版在核对修订和内容后跳过未变化的共享配置写入。
-- 标准版复用已核实的异常 HUD 配置备份，合并日志重载和搜索；修正多屏窗口恢复、主实例后台上限显示和重复路径键清空。
-
-**English**
-
-- Standard retains the FPS agent toggle for retries and drafts. Retrying a per-client save restores launch when no other conflicts or pending edits remain.
-- Corrected handling of the original -1 FPS value and minimize/restore event subscriptions. Continuous invalid readings now use elapsed time. The interruption after about 85 seconds (#1/#2) still awaits retesting in affected environments.
-- Lite combines consecutive FPS steps into one save and pauses auto-discovery while managing a game. Both editions skip unchanged shared settings after checking the revision and file contents.
-- Standard reuses verified backups of damaged HUD settings and combines log reloads and searches. Fixed window placement across displays, the primary client's background cap display and clearing duplicate game paths.
-
 ## [1.1.1](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/tag/v1.1.1) - 2027-01-01
 
 - 针对约 85 秒监控停止问题（#1/#2）修复：两版内置帧率代理默认开启、设置可关；IPC 重连后按最新目标重建代理会话，停止管理恢复原值。待受影响环境复测确认。

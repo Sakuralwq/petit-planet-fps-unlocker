@@ -36,7 +36,7 @@ pub const RESTORE_FAILED: u32 = 4;
 
 pub const MIN_FPS: i32 = 1;
 pub const MAX_FPS: i32 = 1000;
-const INVALID_TIMEOUT_MS: u64 = 5000;
+const MAX_INVALID: u32 = 15;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -90,7 +90,7 @@ pub fn valid_fps(v: i32) -> bool {
 }
 
 pub fn sane_observed(v: i32) -> bool {
-    v == -1 || valid_fps(v)
+    v == 60 || valid_fps(v)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -112,7 +112,7 @@ pub struct Maintainer {
     pub desired: i32,
     pub last_written: Option<i32>,
     pub effective: i32,
-    invalid_since: Option<u64>,
+    pub invalid_count: u32,
     pub active: bool,
 }
 
@@ -129,23 +129,23 @@ impl Maintainer {
             desired,
             last_written: None,
             effective: original,
-            invalid_since: None,
+            invalid_count: 0,
             active: true,
         })
     }
 
     /// Decides what to do after reading `current`. Writes are always to `desired`; values outside
     /// the game-safe range are never propagated back.
-    fn observe_at(&mut self, current: i32, now_ms: u64) -> Step {
+    pub fn observe(&mut self, current: i32) -> Step {
         if !sane_observed(current) {
-            let since = *self.invalid_since.get_or_insert(now_ms);
-            if now_ms.saturating_sub(since) >= INVALID_TIMEOUT_MS {
+            self.invalid_count = self.invalid_count.saturating_add(1);
+            if self.invalid_count >= MAX_INVALID {
                 self.active = false;
                 return Step::TooManyInvalid;
             }
             return Step::Invalid(current);
         }
-        self.invalid_since = None;
+        self.invalid_count = 0;
         self.effective = current;
         if current != self.desired {
             Step::Write(self.desired)
@@ -275,7 +275,6 @@ mod win {
         ) -> Bool;
         pub fn GetLastError() -> u32;
         pub fn Sleep(ms: u32);
-        fn GetTickCount64() -> u64;
         pub fn GetModuleHandleW(name: *const u16) -> Handle;
         pub fn ReadProcessMemory(
             process: Handle,
@@ -620,14 +619,7 @@ mod win {
                     return Step::ReadError(e);
                 }
             };
-            // Valid observations reset the interval without needing a clock read.
-            let now = if sane_observed(current) {
-                0
-            } else {
-                // SAFETY: monotonic system uptime, no parameters or preconditions.
-                unsafe { GetTickCount64() }
-            };
-            match self.maintainer.observe_at(current, now) {
+            match self.maintainer.observe(current) {
                 Step::Write(desired) => {
                     if let Err(e) = write_u32_mem(process, self.target_addr, desired) {
                         self.last_error = e;
@@ -810,18 +802,42 @@ mod win {
                     fill_reply(&mut reply, session, STATE_ERROR);
                     return (reply, false);
                 }
-                // The host retries WAITING; never sleep inside an Apply request.
-                let original = match read_u32_mem(process, target_addr) {
-                    Ok(v) if sane_observed(v) => v,
-                    result => {
-                        reply.last_error = result.err().unwrap_or(299);
-                        reply.base_low = base_addr as u32;
-                        reply.base_high = (base_addr >> 32) as u32;
-                        reply.state = STATE_WAITING;
-                        return (reply, false);
+                // Very early in game boot the target page may still report partial-copy or a
+                // non-sane placeholder until the first scene initializes (around 25s in
+                // PetitPlanet 1.0.0). Wait briefly, then report STATE_WAITING so the host can
+                // retry over IPC without falling back to external polling.
+                let mut original = 0i32;
+                let mut last_read_error = 0i32;
+                let mut ready = false;
+                for attempt in 0..8u32 {
+                    match read_u32_mem(process, target_addr) {
+                        Ok(v) if sane_observed(v) => {
+                            original = v;
+                            last_read_error = 0;
+                            ready = true;
+                            break;
+                        }
+                        Ok(_) => last_read_error = 299,
+                        Err(e) => last_read_error = e,
                     }
-                };
-                let m = match Maintainer::start(original, req.desired_fps) {
+                    if attempt < 7 {
+                        unsafe {
+                            Sleep(30);
+                        }
+                    }
+                }
+                if !ready {
+                    reply.last_error = if last_read_error != 0 {
+                        last_read_error
+                    } else {
+                        299
+                    };
+                    reply.base_low = base_addr as u32;
+                    reply.base_high = (base_addr >> 32) as u32;
+                    reply.state = STATE_WAITING;
+                    return (reply, false);
+                }
+                let mut m = match Maintainer::start(original, req.desired_fps) {
                     Ok(m) => m,
                     Err(e) => {
                         reply.last_error = e;
@@ -829,6 +845,7 @@ mod win {
                         return (reply, false);
                     }
                 };
+                let _ = m.observe(original);
                 let mut s = Session {
                     base: base_addr,
                     target_addr,
@@ -1135,56 +1152,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn v112_initial_and_restore_minus_one() {
-        assert!(!valid_fps(-1));
-        for bad in [-2, 0, 1001] {
-            assert!(!sane_observed(bad));
-        }
-        for original in [-1, 1, 60, 1000] {
-            let mut m = Maintainer::start(original, 144).unwrap();
-            assert_eq!(m.observe_at(original, 0), Step::Write(144));
-            m.record_write(144);
-            assert_eq!(m.restore_plan(144), (Some(original), RESTORE_VERIFIED));
-            for t in (100..=1100).step_by(20) {
-                assert_eq!(m.observe_at(-1, t), Step::Write(144));
-            }
-            assert_eq!(m.observe_at(60, 1120), Step::Write(144));
-            assert!(m.active);
-        }
-    }
-
-    #[test]
-    fn v112_only_continuous_invalid_time_counts() {
-        for interval in [1, 30, 499, 4500, 6000] {
-            let mut m = Maintainer::start(60, 120).unwrap();
-            for t in (0..4900).step_by(interval) {
-                assert_eq!(m.observe_at(0, t), Step::Invalid(0));
-            }
-            assert_eq!(m.observe_at(120, 4999), Step::Unchanged);
-            assert_eq!(m.observe_at(0, 5500), Step::Invalid(0));
-            assert_eq!(m.observe_at(-2, 10499), Step::Invalid(-2));
-            assert_eq!(m.observe_at(1001, 10500), Step::TooManyInvalid);
-            assert!(!m.active);
-            let mut next = Maintainer::start(60, 120).unwrap();
-            assert_eq!(next.observe_at(0, 12000), Step::Invalid(0));
-            assert_eq!(next.observe_at(0, 17250), Step::TooManyInvalid);
-        }
-    }
-
-    #[test]
     fn maintains_target_across_game_resets_and_target_changes() {
         let mut m = Maintainer::start(60, 144).unwrap();
-        assert_eq!(m.observe_at(60, 0), Step::Write(144));
+        assert_eq!(m.observe(60), Step::Write(144));
         m.record_write(144);
-        assert_eq!(m.observe_at(144, 0), Step::Unchanged);
+        assert_eq!(m.observe(144), Step::Unchanged);
         assert_eq!(m.effective, 144);
         // Game rewrites 60 after a scene/login transition: agent writes the target again.
-        assert_eq!(m.observe_at(60, 0), Step::Write(144));
+        assert_eq!(m.observe(60), Step::Write(144));
         m.record_write(144);
         assert!(m.set_desired(240));
-        assert_eq!(m.observe_at(144, 0), Step::Write(240));
+        assert_eq!(m.observe(144), Step::Write(240));
         m.record_write(240);
-        assert_eq!(m.observe_at(30, 0), Step::Write(240));
+        assert_eq!(m.observe(30), Step::Write(240));
         assert!(!m.set_desired(0));
         assert!(!m.set_desired(1001));
         assert_eq!(m.desired, 240);
@@ -1193,11 +1173,11 @@ mod tests {
     #[test]
     fn invalid_values_never_write_and_stop_after_bounded_failures() {
         let mut m = Maintainer::start(60, 120).unwrap();
-        for i in 0..5000 {
-            assert_eq!(m.observe_at(0, i), Step::Invalid(0));
+        for i in 1..MAX_INVALID {
+            assert_eq!(m.observe(0), Step::Invalid(0));
             assert!(m.active, "should stay active at failure {i}");
         }
-        assert_eq!(m.observe_at(9999, 5000), Step::TooManyInvalid);
+        assert_eq!(m.observe(9999), Step::TooManyInvalid);
         assert!(!m.active);
         assert!(m.last_written.is_none());
     }
@@ -1205,14 +1185,14 @@ mod tests {
     #[test]
     fn restore_only_touches_own_last_written_value() {
         let mut m = Maintainer::start(60, 240).unwrap();
-        let _ = m.observe_at(60, 0);
+        let _ = m.observe(60);
         m.record_write(240);
         assert_eq!(m.restore_plan(240), (Some(60), RESTORE_VERIFIED));
         assert_eq!(m.restore_plan(60), (None, RESTORE_ALREADY_ORIGINAL));
         // User changed the in-game value to 120: never overwrite it with 60.
         assert_eq!(m.restore_plan(120), (None, RESTORE_SKIPPED_CHANGED));
         let mut clean = Maintainer::start(60, 60).unwrap();
-        assert_eq!(clean.observe_at(60, 0), Step::Unchanged);
+        assert_eq!(clean.observe(60), Step::Unchanged);
         assert_eq!(clean.restore_plan(60), (None, RESTORE_ALREADY_ORIGINAL));
         m.active = false;
         assert_eq!(m.restore_plan(240), (None, RESTORE_NONE));
