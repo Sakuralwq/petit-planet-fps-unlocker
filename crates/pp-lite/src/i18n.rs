@@ -43,7 +43,7 @@ pub fn resolve_current(preference: &str) -> Lang {
     resolve(preference, &system_locale_tag())
 }
 
-const EXACT_COUNT: usize = 167;
+const EXACT_COUNT: usize = 169;
 
 // Readable source-of-truth translation table evaluated strictly at compile time into
 // `EXACT_HASHES` + `EXACT_META` + `EXACT_EN_BLOB` (so neither a ~7.1 KiB `.text` match tree
@@ -159,6 +159,14 @@ const EXACT_PAIRS: [(&str, &str); EXACT_COUNT] = [
     (
         "已停止管理，游戏将继续运行。",
         "Management stopped. The game will continue running.",
+    ),
+    (
+        "自动发现计时器启动失败，请重新开启自动接管。",
+        "Could not start discovery timer. Toggle auto attach to retry.",
+    ),
+    (
+        "退出跟踪计时器启动失败，请手动结束管理。",
+        "Could not track exit. End management manually.",
     ),
     ("已关闭自动接管。", "Auto attach off."),
     (

@@ -142,11 +142,11 @@ internal static class AbiInteropTests
         Check(stTiny == NativeCore.PP_ERR_BUFFER_TOO_SMALL && needed == 5, "ProductVersion tiny buffer reports exact length", $"st={stTiny} needed={needed}");
 
         int stOk = NativeCore.CallUtf8(NativeCore.pp_product_version, out string ver, 16);
-        Check(stOk == NativeCore.PP_OK && ver == "1.1.1", "ProductVersion == 1.1.1", ver);
+        Check(stOk == NativeCore.PP_OK && ver == "1.1.2", "ProductVersion == 1.1.2", ver);
 
         // Verify exact C struct layouts matching include/petit_planet_core.h
         Check(Marshal.SizeOf<NativeCore.PpEngineCallbacks>() == 40, "sizeof(PpEngineCallbacks) == 40");
-        // v1.1.1 multi-account branch appends int32 multi_instance_count to the config field block.
+        // v1.1.2 multi-account branch appends int32 multi_instance_count to the config field block.
         Check(Marshal.SizeOf<NativeCore.PpConfigFields>() == 40, "sizeof(PpConfigFields) == 40");
         Check(Marshal.SizeOf<NativeCore.PpSaveInfo>() == 16, "sizeof(PpSaveInfo) == 16");
         Check(Marshal.SizeOf<NativeCore.PpMonitorInfo>() == 636, "sizeof(PpMonitorInfo) == 636");

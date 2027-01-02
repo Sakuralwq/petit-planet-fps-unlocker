@@ -23,7 +23,7 @@ Open `%LOCALAPPDATA%\PetitPlanetFpsUnlocker` in File Explorer. To back up your s
 
 ## Adjust FPS
 
-The six fixed v1.1.1 presets are 60, 90, 120, 240, 360 and 480 FPS. While playing, switch via the tray or enter an integer from 1 to 1000. Press Enter or leave the field to confirm. Esc restores the last valid value. Each arrow changes the cap by 1 FPS. The displayed value is the cap.
+The six fixed v1.1.2 presets are 60, 90, 120, 240, 360 and 480 FPS. While playing, switch via the tray or enter an integer from 1 to 1000. Press Enter or leave the field to confirm. Esc restores the last valid value. Each arrow changes the cap by 1 FPS. The displayed value is the cap.
 
 The built-in FPS agent is enabled by default in both editions. Turn it off in settings to use external process monitoring instead. A transient IPC disconnect recreates the agent session using the latest FPS target; stopping management restores the original value.
 

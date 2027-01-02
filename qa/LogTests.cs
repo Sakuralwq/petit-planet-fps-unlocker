@@ -80,6 +80,9 @@ var rows=Read();
     }
     catch(OperationCanceledException){Test(attempts==2,"decoder cancellation after buffer growth");}
 }
+string cached=rows[0].FormatLocalized(s=>"translated:"+s);
+Test(ReferenceEquals(cached,rows[0].MatchText("","","","translated:",_=>throw new Exception("translated twice"),cached)) &&
+    rows[0].MatchText("WARN","","","does-not-match",null,cached)==null,"v112 localized display cache respects filters");
 Test(rows[0].Text.EndsWith("Event=Stopped; PID=101")&&rows[1].Text.EndsWith("Event=Exited; PID=102"),"rotation order");
 Test(rows.Count(r=>r.MatchText("WARN","2026-12","1.0.3","EXITED")!=null)==1,"combined filters");
 Test(rows[5].Text.Contains("  WARN  ")&&rows[5].Text.EndsWith("[已隐藏]")&&!rows[5].Text.Contains("PRIVATE123"),"unknown key-value hidden with header preserved");

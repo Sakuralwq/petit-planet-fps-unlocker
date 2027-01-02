@@ -6,9 +6,9 @@
 
 ![Release](https://img.shields.io/github/v/release/Sakuralwq/petit-planet-fps-unlocker) ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-brightgreen) ![License](https://img.shields.io/badge/License-MIT-68217A) ![Language](https://img.shields.io/badge/Language-Rust-orange)
 
-[简体中文](README.md) · English · [v1.1.1](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/tag/v1.1.1)
+[简体中文](README.md) · English · [v1.1.2](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/tag/v1.1.2)
 
-[Standard x64 Setup](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.1.1/PetitPlanetFpsUnlocker-v1.1.1-Setup-x64.exe) · [Lite x64 EXE](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.1.1/PetitPlanetFpsUnlocker-v1.1.1-Lite-x64.exe) · [Standard x64 ZIP](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.1.1/PetitPlanetFpsUnlocker-v1.1.1-x64.zip)
+[Standard x64 Setup](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.1.2/PetitPlanetFpsUnlocker-v1.1.2-Setup-x64.exe) · [Lite x64 EXE](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.1.2/PetitPlanetFpsUnlocker-v1.1.2-Lite-x64.exe) · [Standard x64 ZIP](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/download/v1.1.2/PetitPlanetFpsUnlocker-v1.1.2-x64.zip)
 
 - **FPS control** · Set a 1–1000 FPS cap, adjust it live and attach to a running game manually or automatically.
 - **Built-in FPS agent** · Enabled by default in both editions and configurable in settings. Loads a DLL into the game process to maintain the FPS target.

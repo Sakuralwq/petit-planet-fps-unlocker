@@ -48,5 +48,5 @@
 
 ## 已知限制与待验证场景
 
-- [Issue #1](https://github.com/Sakuralwq/petit-planet-fps-unlocker/issues/1) / [Issue #2](https://github.com/Sakuralwq/petit-planet-fps-unlocker/issues/2) 中约 85 秒监控中断，1.1.1 已针对处理、待受影响环境复测确认。多屏、独占全屏与跨场景监控仍待验证。
+- [Issue #1](https://github.com/Sakuralwq/petit-planet-fps-unlocker/issues/1) / [Issue #2](https://github.com/Sakuralwq/petit-planet-fps-unlocker/issues/2) 中约 85 秒监控中断，仍待受影响环境复测确认，尚未确认原因。多屏、独占全屏与跨场景监控仍待验证。
 - 长期资源占用、不同权限组合和官方多实例支持（错误 0100）仍待确认。

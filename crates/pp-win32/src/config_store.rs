@@ -949,6 +949,15 @@ pub fn save_shared(cfg: &mut AppConfig, path: &Path) -> Result<(), String> {
     let stage_bytes = serialized.as_bytes();
     validate_before_commit(cfg, path, stage_bytes)?;
     let stage_hash = fingerprint_bytes(stage_bytes);
+    // Keep the lock, revision and canonicalization checks ahead of this fast path.
+    // A missing file has an empty revision and must still go through creation.
+    if !current_fp.is_empty()
+        && current_fp == stage_hash
+        && copy_matches(path, stage_bytes).unwrap_or(false)
+    {
+        cfg.last_save_outcome = SaveOutcome::Committed;
+        return Ok(());
+    }
     let stage = PathBuf::from(format!("{}.{}.tmp", path.display(), random_hex_id(32)));
 
     let res = (|| -> Result<(), String> {
@@ -1171,6 +1180,36 @@ pub fn matches_existing_copy(cfg: &AppConfig, existing_path: &str) -> Option<(bo
 #[cfg(test)]
 mod v2_config {
     use super::*;
+    #[test]
+    fn v112_same_bytes_skip_replace_but_not_revision_checks() {
+        let dir = std::env::temp_dir().join(random_hex_id(16));
+        fs::create_dir(&dir).unwrap();
+        let p = dir.join("config.ini");
+        let (mut cfg, _) = open_shared(&p).unwrap();
+        save_shared(&mut cfg, &p).unwrap();
+        let canonical = fs::read(&p).unwrap();
+        // Deny Delete sharing: an attempted ReplaceFileW cannot succeed.
+        let hold = OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&p)
+            .unwrap();
+        save_shared(&mut cfg, &p).unwrap();
+        assert_eq!(cfg.last_save_outcome, SaveOutcome::Committed);
+        drop(hold);
+        fs::write(&p, b"TargetFps=140\n").unwrap();
+        assert!(save_shared(&mut cfg, &p).is_err());
+        assert_eq!(fs::read(&p).unwrap(), b"TargetFps=140\n");
+        let (mut fresh, _) = open_shared(&p).unwrap();
+        save_shared(&mut fresh, &p).unwrap();
+        assert_ne!(canonical, fs::read(&p).unwrap());
+        assert_eq!(fs::read(&p).unwrap(), fresh.serialize_to_ini().as_bytes());
+        let lock = open_lock_file(&p).unwrap();
+        assert!(save_shared(&mut fresh, &p).is_err());
+        drop(lock);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn v3_extension_only_should_load() {
         let root = std::env::temp_dir().join(random_hex_id(16));

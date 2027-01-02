@@ -16,6 +16,7 @@ public sealed partial class StandardWindow
     private readonly LiveOptionEdits liveEdits = new();
     private readonly Dictionary<TextBox, string> suppressedResetText = new();
     private bool failedExternalConflict;
+    private int failedRows; // One bit per instance; independent of transient input messages.
     private bool displayPending => displayErrorRaw != null || liveEdits.HasDisplay;
     private bool backgroundPending => backgroundErrorRaw != null || liveEdits.HasBackground;
     private bool automationPending => automationErrorRaw != null || liveEdits.HasAutomation;
@@ -81,6 +82,7 @@ public sealed partial class StandardWindow
                 if(box==Custom)liveEdits.EditCustomMode(box.IsChecked==true);
                 else if(box==Desktop)liveEdits.EditChangeDesktop(box.IsChecked==true);
                 else if(box==Lower)liveEdits.EditReduceBackground(box.IsChecked==true);
+                else if(box==FpsAgent)liveEdits.EditFpsAgent(box.IsChecked==true);
                 else if(box==AutoClose)liveEdits.EditAutoClose(box.IsChecked==true);
                 SavePage(box==Lower?OptionGroup.Background:(box==Custom||box==Desktop?OptionGroup.Display:OptionGroup.Automation));
             };
@@ -163,9 +165,16 @@ public sealed partial class StandardWindow
             }
             else
             {
-                Priority.SelectedIndex=config.Priority+1;
-                AutoClose.IsChecked=config.AutoClose;
-                FpsAgent.IsChecked=config.FpsAgent;
+                AppConfig queued=null;
+                if(pendingRetry.HasAutomation)
+                    pendingRetry.TryBuildCandidate(RetryTarget.Automation,config,out queued,out _);
+                using(queued)
+                {
+                    var shown=queued??config;
+                    Priority.SelectedIndex=shown.Priority+1;
+                    AutoClose.IsChecked=shown.AutoClose;
+                    FpsAgent.IsChecked=shown.FpsAgent;
+                }
             }
             UpdateOptionControls();
             liveEdits.ClearGroup(ToRetryTarget(group));
@@ -272,7 +281,11 @@ public sealed partial class StandardWindow
             {
                 if(group==OptionGroup.Display) pendingRetry.RecordDisplay(config,draft);
                 else if(group==OptionGroup.Background) pendingRetry.RecordBackground(config,draft);
-                else pendingRetry.RecordAutomation(config,draft);
+                else
+                {
+                    pendingRetry.ClearMatchingLiveFields(target,liveEdits,draft,config);
+                    pendingRetry.RecordAutomation(config,draft);
+                }
                 if(IsExternalConflict(config,error))
                 {
                     failedExternalConflict=true;
@@ -314,7 +327,8 @@ public sealed partial class StandardWindow
     {
         if(resolved!=RetryTarget.None) pendingRetry.Clear(resolved);
         if(!dirty) save.Stop();
-        if(!failedExternalConflict && !config.WriteBlocked && !pendingRetry.HasAny && !dirty)
+        if(UiContract.CanResolveSave(failedExternalConflict,config.WriteBlocked,pendingRetry.HasAny,
+            dirty || multiRows.Exists(row=>row.Dirty),failedRows,commands.PendingApply))
         {
             if(conflict){Draft.Visibility=Visibility.Collapsed;Notice.IsOpen=false;noticeShowingConflict=false;}
             conflict=false;

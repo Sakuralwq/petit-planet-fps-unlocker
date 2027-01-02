@@ -48,5 +48,5 @@ After monitoring stops, the current cap is unknown. If the last verified backgro
 
 ## Known limitations and pending checks
 
-- The interruption after about 85 seconds reported in [Issue #1](https://github.com/Sakuralwq/petit-planet-fps-unlocker/issues/1) / [Issue #2](https://github.com/Sakuralwq/petit-planet-fps-unlocker/issues/2) has been specifically addressed in 1.1.1; confirmation by retesting in affected environments is pending. Multi-monitor setups, exclusive fullscreen and monitoring across scenes remain pending checks.
+- The interruption after about 85 seconds reported in [Issue #1](https://github.com/Sakuralwq/petit-planet-fps-unlocker/issues/1) / [Issue #2](https://github.com/Sakuralwq/petit-planet-fps-unlocker/issues/2) still awaits retesting in affected environments. The cause remains unconfirmed. Multi-monitor setups, exclusive fullscreen and monitoring across scenes remain pending checks.
 - Long-term resource usage, permission combinations and official multi-instance support (error 0100) remain unverified.

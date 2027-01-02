@@ -412,23 +412,18 @@ public sealed partial class StandardWindow : Window
     {
         var saved=ReadBounds();
         var display=saved.HasValue ? DisplayArea.GetFromRect(saved.Value,DisplayAreaFallback.None) : null;
-        var area=(display??DisplayArea.GetFromWindowId(AppWindow.Id,DisplayAreaFallback.Primary)).WorkArea;
+        var target=display??DisplayArea.GetFromWindowId(AppWindow.Id,DisplayAreaFallback.Primary);
+        var area=target.WorkArea;
+        var outer=target.OuterBounds;
         double scale=GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this))/96.0;
         if(AppWindow.Presenter is OverlappedPresenter p)
         {
             p.PreferredMinimumWidth=Math.Min(area.Width,(int)(650*scale));
             p.PreferredMinimumHeight=Math.Min(area.Height,(int)(450*scale));
         }
-        int w=Math.Min(area.Width,(int)(900*scale)), h=Math.Min(area.Height,(int)(720*scale));
-        if(display!=null && saved is { } rect)
-        {
-            w=Math.Min(area.Width,Math.Max((int)(650*scale),rect.Width));
-            h=Math.Min(area.Height,Math.Max((int)(450*scale),rect.Height));
-            AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(
-                Math.Clamp(rect.X,area.X,area.X+area.Width-w),
-                Math.Clamp(rect.Y,area.Y,area.Y+area.Height-h),w,h));
-        }
-        else AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(area.X+(area.Width-w)/2,area.Y+(area.Height-h)/2,w,h));
+        var bounds=UiContract.RestoreBounds(outer.X,outer.Y,area.X,area.Y,area.Width,area.Height,scale,
+            display!=null && saved is { } rect ? (rect.X,rect.Y,rect.Width,rect.Height) : null);
+        AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(bounds.X,bounds.Y,bounds.Width,bounds.Height));
     }
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(IntPtr hwnd);
@@ -709,8 +704,7 @@ public sealed partial class StandardWindow : Window
         bool configured=!string.IsNullOrWhiteSpace(path.Text);
         if(Demo)return SessionView.Map(demo,configured,pathReady,closing,demo==EngineState.Monitoring,
             false,30,1234,DemoP201?demoVisibility:WindowVisibility.NotVisible,30,cfg.TargetFps);
-        return SessionView.Map(eng.State,configured,pathReady,commands.Busy,eng.IsRunning,eng.CanRetryMonitoring,
-            eng.EffectiveFps,eng.ActivePid,eng.Visibility,eng.SessionBackground,cfg.TargetFps);
+        return SessionView.FromSnapshot(in eng,configured,pathReady,commands.Busy,cfg.TargetFps);
     }
     private static void SetText(TextBlock block, string value)
     {
@@ -845,6 +839,7 @@ public sealed partial class StandardWindow : Window
             SetText(Pid,view.Pid);
             SetText(Seen,Localization.T(view.Visibility));
             SetText(BackgroundLimit,view.Background);
+            SetText(HomeTargetLabel,Localization.T(cfg.UnlockMultiInstance?"全局默认帧率":"目标帧率"));
             SetText(HomeValue,cfg.TargetFps+" FPS");
             homePageDirty=false;
         }
@@ -900,7 +895,7 @@ public sealed partial class StandardWindow : Window
         var view=Snapshot(in eng,in cfg);
         visibilityTracker.Observe(view.Running,view.EffectiveBackgroundLimit,view.VisibilityState);
 
-        bool valid=ValidInput()&&!closing&&!conflict;
+        bool valid=ValidInput()&&!closing&&!conflict&&!config.WriteBlocked&&!Array.Exists(commands.PendingApply,x=>x);
         string launchText=UiContract.ShouldShowRetryLaunch(cfg.UnlockMultiInstance,view.Failed,view.CanLaunch)?"重新监控":"启动并解锁";
         if(trayLaunch.SourceText!=launchText)tray.SetItemText(trayLaunch,launchText);
         bool launchEnabled=view.CanLaunch&&valid&&!(cfg.UnlockMultiInstance&&anyOccupied);
@@ -1355,21 +1350,9 @@ public sealed partial class StandardWindow : Window
         }
         Trace("saved");
         dirty=false;
-        pendingRetry.Clear(RetryTarget.Draft);
-        if(!failedExternalConflict && !config.WriteBlocked && !pendingRetry.HasAny)
-        {
-            if(conflict){Draft.Visibility=Visibility.Collapsed;Notice.IsOpen=false;noticeShowingConflict=false;}
-            conflict=false;
-            failure=null;
-        }
-        else if(conflict)
-        {
-            Draft.Visibility=pendingRetry.HasAny?Visibility.Visible:Visibility.Collapsed;
-            ShowConflictNotice();
-        }
+        OptionsSaved(RetryTarget.Draft);
         if(config.LastSaveOutcome==AppConfig.SaveOutcome.CommittedCleanupFailed && !string.IsNullOrEmpty(config.LastCleanupWarning))
             Status(config.LastCleanupWarning,false,true);
-        Render();
     }
     private AppConfig BuildDraftSnapshot(bool includePendingFps,bool includeEditingOptions,out string invalidSummary)
     {

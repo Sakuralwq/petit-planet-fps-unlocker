@@ -513,6 +513,8 @@ namespace PetitPlanetFpsUnlocker
             Add("正在启动…", "Starting…", "正在啟動…", "起動中…", "시작 중…");
             Add("每次启动数量", "Clients per launch", "每次啟動數量", "起動ごとのクライアント数", "실행당 클라이언트 수");
             Add("监控异常，已停止帧率写入；可关闭该实例或结束管理。", "Monitoring error; FPS writes stopped. Close this instance or end management.", "監控異常，已停止影格速率寫入；可關閉該實例或結束管理。", "監視エラーのため FPS の書き込みを停止しました。このインスタンスを終了するか管理を終了できます。", "모니터링 오류로 FPS 쓰기를 중지했습니다. 이 인스턴스를 닫거나 관리를 종료할 수 있습니다.");
+            Add("全局默认帧率", "Global default FPS", "全域預設幀率", "全体の既定 FPS", "전체 기본 FPS");
+            Add("未保存，请重新选择。", "Not saved. Please select again.", "未儲存，請重新選擇。", "保存されませんでした。もう一度選択してください。", "저장되지 않았습니다. 다시 선택하세요.");
             Add("实例运行期间不可更改多开设置。", "Multi-instance setting cannot be changed while instances are active.", "實例執行期間不可變更多開設定。", "インスタンスの実行中は多重起動設定を変更できません。", "인스턴스 실행 중에는 다중 실행 설정을 변경할 수 없습니다.");
             Add("实例运行期间不可更改多开数量。", "Client count cannot be changed while instances are active.", "實例執行期間不可變更多開數量。", "インスタンスの実行中は起動数を変更できません。", "인스턴스 실행 중에는 클라이언트 수를 변경할 수 없습니다.");
             Add("正在关闭实例 {0}…", "Closing instance {0}…", "正在關閉實例 {0}…", "インスタンス {0} を終了中…", "인스턴스 {0} 닫는 중…");

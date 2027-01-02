@@ -25,6 +25,7 @@ pub struct HudSettingsStore {
     pub hotkey_vk: i32,
     pub hotkey_mods: i32,
     revision: String,
+    needs_backup: bool,
     extra: String,
     pub save_blocked: bool,
     pub save_blocked_key: Option<String>,
@@ -45,6 +46,43 @@ fn rev_str(content: &str) -> String {
 
 fn file_rev(path: &Path) -> Result<String, String> {
     sha256_file_hex_upper(path).map_err(|e| format_io_error(&e))
+}
+
+// Compare raw bytes (including BOM and invalid UTF-8), not the parser's lossy text.
+// Do not truncate an existing backup, even when its name happens to match.
+fn protect_invalid(path: &Path, original: &[u8]) -> bool {
+    let prefix = format!("{}.", fname(path));
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let reusable = fs::read_dir(parent).is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            name.starts_with(&prefix)
+                && name.ends_with(".bak")
+                && entry.file_type().is_ok_and(|t| t.is_file())
+                && entry
+                    .metadata()
+                    .is_ok_and(|m| m.len() == original.len() as u64)
+                && fs::read(entry.path()).is_ok_and(|bytes| bytes == original)
+        })
+    });
+    if !reusable {
+        let backup = PathBuf::from(format!(
+            "{}.{}.{}.bak",
+            path.display(),
+            utc_timestamp_compact(),
+            random_hex_id(6)
+        ));
+        if write_new_file(&backup, original).is_err()
+            || !fs::read(backup).is_ok_and(|bytes| bytes == original)
+        {
+            return false;
+        }
+    }
+    fs::read(path).is_ok_and(|bytes| bytes == original)
 }
 
 fn write_new_file(path: &Path, bytes: &[u8]) -> Result<(), std::io::Error> {
@@ -116,6 +154,7 @@ impl HudSettingsStore {
             hotkey_vk: DEFAULT_HUD_HOTKEY_VK,
             hotkey_mods: 0,
             revision: String::new(),
+            needs_backup: false,
             extra: String::new(),
             save_blocked: false,
             save_blocked_key: None,
@@ -140,7 +179,14 @@ impl HudSettingsStore {
         };
         let content_lossy = String::from_utf8_lossy(&raw_bytes);
         let content = content_lossy.trim_start_matches('\u{FEFF}');
-        s.revision = rev_str(content);
+        s.revision = sha256_bytes(&raw_bytes)
+            .map(|d| format_hex_upper(&d))
+            .unwrap_or_default();
+        if s.revision.is_empty() {
+            s.save_blocked = true;
+            s.save_blocked_key = Some("无法读取现有 HUD 配置，已禁止覆盖原文件。".to_string());
+            return (s, Some("无法读取 HUD 配置，已使用默认快捷键。".to_string()));
+        }
         let parsed = parse_hud_ini(content);
         s.hotkey_vk = parsed.hotkey_vk;
         s.hotkey_mods = parsed.hotkey_mods;
@@ -148,17 +194,8 @@ impl HudSettingsStore {
 
         let mut warning = None;
         if parsed.invalid_line || parsed.reset_vk || parsed.reset_mods {
-            let backup = PathBuf::from(format!(
-                "{}.{}.{}.bak",
-                path.display(),
-                utc_timestamp_compact(),
-                random_hex_id(6)
-            ));
-            let backup_ok = fs::copy(path, &backup).is_ok()
-                && matches!(
-                    (file_rev(&backup), file_rev(path)),
-                    (Ok(a), Ok(b)) if !a.is_empty() && a == b
-                );
+            s.needs_backup = true;
+            let backup_ok = protect_invalid(path, &raw_bytes);
             let any_reset = parsed.reset_vk || parsed.reset_mods;
             if !backup_ok {
                 s.save_blocked = true;
@@ -217,7 +254,7 @@ impl HudSettingsStore {
             .map_err(|e| ("保存 HUD 配置失败：".to_string(), format_io_error(&e)))?;
 
         let existed = self.file_path.exists();
-        let (current_file_hash, current_rev) = if existed {
+        let current_file_hash = if existed {
             let bytes = fs::read(&self.file_path)
                 .map_err(|e| ("保存 HUD 配置失败：".to_string(), format_io_error(&e)))?;
             let fh = sha256_bytes(&bytes)
@@ -228,19 +265,27 @@ impl HudSettingsStore {
                         format!("CNG error 0x{:08X}", e as u32),
                     )
                 })?;
-            let text = String::from_utf8_lossy(&bytes);
-            let cr = rev_str(text.trim_start_matches('\u{FEFF}'));
-            (fh, cr)
+            if fh != self.revision {
+                return Err((
+                    "写入期间 HUD 配置已变化，未覆盖。".to_string(),
+                    String::new(),
+                ));
+            }
+            if self.needs_backup && !protect_invalid(&self.file_path, &bytes) {
+                return Err((
+                    "HUD 配置未备份成功，已禁止覆盖原文件。".to_string(),
+                    String::new(),
+                ));
+            }
+            fh
+        } else if self.revision.is_empty() {
+            String::new()
         } else {
-            (String::new(), String::new())
-        };
-
-        if current_rev != self.revision {
             return Err((
                 "写入期间 HUD 配置已变化，未覆盖。".to_string(),
                 String::new(),
             ));
-        }
+        };
 
         let payload = serialize_hud_ini(vk, mods, &self.extra);
         let payload_rev = rev_str(&payload);
@@ -403,6 +448,7 @@ impl HudSettingsStore {
             self.hotkey_vk = vk;
             self.hotkey_mods = mods;
             self.revision = payload_rev;
+            self.needs_backup = false;
             if let Err(e) = fs::remove_file(&prior) {
                 self.last_cleanup_warning_key =
                     Some("HUD 快捷键已保存，但清理临时备份失败：".to_string());
@@ -425,6 +471,7 @@ impl HudSettingsStore {
             self.hotkey_vk = vk;
             self.hotkey_mods = mods;
             self.revision = payload_rev;
+            self.needs_backup = false;
             Ok(())
         }
     }
@@ -459,6 +506,45 @@ pub fn probe_global_hotkey_available(hwnd: HWND, vk: i32, mods: i32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn v112_reuse_only_intact_hud_backups() {
+        let dir = std::env::temp_dir().join(format!("pp-hud-reuse-{}", random_hex_id(12)));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("hud.ini");
+        let backups = || {
+            fs::read_dir(&dir)
+                .unwrap()
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|x| x == "bak"))
+                .collect::<Vec<_>>()
+        };
+        let raw = b"bad line\r\n";
+        fs::write(&path, raw).unwrap();
+        for _ in 0..10 {
+            assert!(!HudSettingsStore::load(&path).0.save_blocked);
+        }
+        assert_eq!(backups().len(), 1);
+        assert_eq!(fs::read(&backups()[0]).unwrap(), raw);
+        fs::write(&backups()[0], b"bad LINE\r\n").unwrap();
+        let (mut store, _) = HudSettingsStore::load(&path);
+        assert_eq!(backups().len(), 2);
+        for b in backups() {
+            fs::remove_file(b).unwrap();
+        }
+        assert!(store.save_hotkey(0x7A, 0).is_ok());
+        assert_eq!(fs::read(&backups()[0]).unwrap(), raw);
+        assert!(HudSettingsStore::load(&path).1.is_none());
+        assert_eq!(backups().len(), 1);
+        fs::write(&path, b"new bad line\n").unwrap();
+        assert!(!protect_invalid(&path, raw));
+        assert!(store.save_hotkey(0x7B, 0).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"new bad line\n");
+        assert!(!HudSettingsStore::load(&path).0.save_blocked);
+        assert_eq!(backups().len(), 2);
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn hud_store_lock_and_external_creation_fail_closed() {

@@ -113,7 +113,7 @@ public sealed partial class StandardWindow
         block == PageTitle || block == StateLine || block == Hint || block == Footnote ||
         block == SessionState || block == Limit || block == Seen || block == BackgroundLimit ||
         block == RateVisibility || block == PathState || block == DisplayInfo ||
-        block == DetailText || block == HomeValue || block == TargetValue || block == Pid ||
+        block == DetailText || block == HomeTargetLabel || block == HomeValue || block == TargetValue || block == Pid ||
         block == Version || block == DisplayError || block == BackgroundError ||
         block == AutomationError || block.Name == "Feedback";
 

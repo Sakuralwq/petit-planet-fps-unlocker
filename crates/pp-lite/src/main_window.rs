@@ -105,8 +105,10 @@ const WM_APP_QUEUE: u32 = WM_APP + 1;
 const WM_APP_RESTORE: u32 = WM_APP + 2;
 const WM_APP_FPS_KEY: u32 = WM_APP + 3;
 
-const TIMER_FPS_SAVE: usize = 1;
-const TIMER_DISCOVERY: usize = 2;
+// Reserve odd/even generations above the fixed timer IDs. KillTimer does
+// not remove WM_TIMER messages already queued for an older registration.
+const TIMER_FPS_SAVE: usize = 7;
+const TIMER_DISCOVERY: usize = 8;
 const TIMER_POLL_EXIT: usize = 3;
 const TIMER_TRAY_RETRY: usize = 4;
 const TIMER_SHUTDOWN_DRAIN: usize = 5;
@@ -498,7 +500,11 @@ pub struct LiteApp {
     manual_discovery: bool,
     is_launching: bool,
     discovery_timer_on: bool,
+    discovery_paused: bool,
+    discovery_timer_id: usize,
+    fps_timer_id: usize,
     poll_exit_timer_on: bool,
+    poll_exit_timer_failed: bool,
     restore_discovery_on_cancel: bool,
     stop_attempted_offline: bool,
     shutdown_drain_start: Option<Instant>,
@@ -708,7 +714,11 @@ pub fn run_main_window(gate: SingleInstanceGate) -> i32 {
             manual_discovery: false,
             is_launching: false,
             discovery_timer_on: false,
+            discovery_paused: false,
+            discovery_timer_id: TIMER_DISCOVERY,
+            fps_timer_id: TIMER_FPS_SAVE,
             poll_exit_timer_on: false,
+            poll_exit_timer_failed: false,
             restore_discovery_on_cancel: false,
             stop_attempted_offline: false,
             shutdown_drain_start: None,
@@ -902,6 +912,14 @@ fn restore_hwnd(hwnd: HWND) {
             SetForegroundWindow(hwnd);
         }
     }
+}
+
+fn discovery_idle(state: EngineState, running: bool) -> bool {
+    !running
+        && matches!(
+            state,
+            EngineState::Idle | EngineState::GameExited | EngineState::UserStopped
+        )
 }
 
 /// Copies the options-dialog result into the live in-memory owner config. This is the same
@@ -1192,7 +1210,6 @@ impl LiteApp {
 
         self.startup_scan_pending = true;
         self.start_scan(true);
-        self.set_discovery_timer(!self.offline && self.config.auto_attach);
     }
 
     fn refresh_language(&mut self) {
@@ -1228,26 +1245,60 @@ impl LiteApp {
         self.refresh_engine_info();
     }
 
+    fn sync_discovery(&mut self, state: EngineState, running: bool) {
+        let enabled = !self.offline
+            && self.config.auto_attach
+            && !self.discovery_paused
+            && self.ui_active()
+            && !self.config.write_blocked
+            && !self.busy()
+            && !self.options_open
+            && discovery_idle(state, running);
+        self.set_discovery_timer(enabled);
+    }
+
+    fn refresh_discovery(&mut self) {
+        if self.offline {
+            return;
+        }
+        let snap = self.engine.snapshot_with_text(false);
+        self.sync_discovery(snap.state, snap.is_running);
+    }
+
     fn set_discovery_timer(&mut self, enable: bool) {
         if enable && !self.discovery_timer_on {
-            unsafe {
-                SetTimer(self.hwnd, TIMER_DISCOVERY, 1000, None);
+            self.discovery_timer_id += 2;
+            self.discovery_timer_on =
+                unsafe { SetTimer(self.hwnd, self.discovery_timer_id, 1000, None) != 0 };
+            if !self.discovery_timer_on {
+                self.discovery_paused = true;
+                self.update_status(
+                    "自动发现计时器启动失败，请重新开启自动接管。",
+                    StatusTone::Warning,
+                );
             }
-            self.discovery_timer_on = true;
         } else if !enable && self.discovery_timer_on {
             unsafe {
-                KillTimer(self.hwnd, TIMER_DISCOVERY);
+                KillTimer(self.hwnd, self.discovery_timer_id);
             }
             self.discovery_timer_on = false;
         }
     }
 
     fn set_poll_exit_timer(&mut self, enable: bool) {
-        if enable && !self.poll_exit_timer_on {
-            unsafe {
-                SetTimer(self.hwnd, TIMER_POLL_EXIT, 2000, None);
+        if !enable {
+            self.poll_exit_timer_failed = false;
+        }
+        if enable && !self.poll_exit_timer_on && !self.poll_exit_timer_failed {
+            self.poll_exit_timer_on =
+                unsafe { SetTimer(self.hwnd, TIMER_POLL_EXIT, 2000, None) != 0 };
+            if !self.poll_exit_timer_on {
+                self.poll_exit_timer_failed = true;
+                self.update_status(
+                    "退出跟踪计时器启动失败，请手动结束管理。",
+                    StatusTone::Warning,
+                );
             }
-            self.poll_exit_timer_on = true;
         } else if !enable && self.poll_exit_timer_on {
             unsafe {
                 KillTimer(self.hwnd, TIMER_POLL_EXIT);
@@ -1270,7 +1321,10 @@ impl LiteApp {
             Ok(()) => {
                 self.trace_ui("saved");
                 self.config_dirty = false;
-                self.save_error = false;
+                if self.save_error {
+                    self.save_error = false;
+                    self.refresh_discovery();
+                }
                 if self.config.last_save_outcome == SaveOutcome::CommittedCleanupFailed
                     && let Some(warn) = self.config.last_cleanup_warning.clone()
                 {
@@ -1286,6 +1340,7 @@ impl LiteApp {
                     err
                 };
                 self.save_error = true;
+                self.set_discovery_timer(false);
                 logger::log_config_event("Save", false, &msg);
                 self.update_status(&msg, StatusTone::Warning);
                 false
@@ -1295,7 +1350,7 @@ impl LiteApp {
 
     fn flush_pending_config_save(&mut self) -> bool {
         unsafe {
-            KillTimer(self.hwnd, TIMER_FPS_SAVE);
+            KillTimer(self.hwnd, self.fps_timer_id);
         }
         if !self.config_dirty {
             return true;
@@ -1328,7 +1383,10 @@ impl LiteApp {
     }
 
     fn set_target_fps(&mut self, fps: i32, save: bool) {
-        self.input_error = false;
+        if self.input_error {
+            self.input_error = false;
+            self.refresh_discovery();
+        }
         let clamped = AppConfig::clamp_fps(fps);
         self.updating_fps = true;
         set_text(self.edt_fps, &clamped.to_string());
@@ -1354,8 +1412,11 @@ impl LiteApp {
         if save {
             self.config_dirty = true;
             unsafe {
-                KillTimer(self.hwnd, TIMER_FPS_SAVE);
-                SetTimer(self.hwnd, TIMER_FPS_SAVE, 400, None);
+                KillTimer(self.hwnd, self.fps_timer_id);
+            }
+            self.fps_timer_id += 2;
+            if unsafe { SetTimer(self.hwnd, self.fps_timer_id, 400, None) == 0 } {
+                self.flush_pending_config_save();
             }
         }
 
@@ -1389,7 +1450,6 @@ impl LiteApp {
         match try_step_fps(&raw, delta) {
             Some(target) => {
                 self.set_target_fps(target, true);
-                self.flush_pending_config_save();
             }
             None => {
                 self.input_error = true;
@@ -1608,6 +1668,7 @@ impl LiteApp {
 
     fn apply_engine_state(&mut self) {
         let snap = self.engine.display_snapshot();
+        self.sync_discovery(snap.state, snap.is_running);
         if self.active_recovery_gen != snap.session_generation {
             self.active_recovery_warning = None;
         }
@@ -1903,6 +1964,7 @@ impl LiteApp {
                     let has_key = key.is_some();
                     self.discovery.mark_stopped(key);
                     if !has_key {
+                        self.discovery_paused = true;
                         self.set_discovery_timer(false);
                     }
                     self.cancel_discovery();
@@ -2090,7 +2152,7 @@ impl LiteApp {
         // external `WM_CLOSE` (Task Manager / `Process.CloseMainWindow()`) or Tray Exit exits cleanly.
         if !forced && user_closing && self.config.minimize_to_tray_on_close {
             if resume_discovery && !self.offline && self.config.auto_attach {
-                self.set_discovery_timer(true);
+                self.refresh_discovery();
             }
             self.hide_to_tray(!self.offline);
             return;
@@ -2098,7 +2160,7 @@ impl LiteApp {
 
         if parse_strict_int(&get_text(self.edt_fps), 1, 1000).is_none() {
             if resume_discovery && !self.offline && self.config.auto_attach {
-                self.set_discovery_timer(true);
+                self.refresh_discovery();
             }
             self.restore_from_tray();
             unsafe {
@@ -2224,9 +2286,7 @@ impl LiteApp {
             self.closing = false;
             set_enabled(self.hwnd, true);
             self.tray_menu_enabled = true;
-            let resume = self.restore_discovery_on_cancel;
             self.restore_discovery_on_cancel = false;
-            self.set_discovery_timer(resume && !self.offline && self.config.auto_attach);
             self.set_poll_exit_timer(
                 self.engine.snapshot_with_text(false).state == EngineState::MonitoringError,
             );
@@ -2249,10 +2309,14 @@ impl LiteApp {
         self.set_discovery_timer(false);
         self.set_poll_exit_timer(false);
         unsafe {
-            KillTimer(self.hwnd, TIMER_FPS_SAVE);
+            KillTimer(self.hwnd, self.fps_timer_id);
         }
         if let Some(tray) = &mut self.tray {
             tray.remove();
+        }
+        // Commit a pending valid step; on failure keep the existing session draft path.
+        if self.config_dirty && !self.input_error && !self.save_error {
+            self.flush_pending_config_save();
         }
         let parsed = parse_strict_int(&get_text(self.edt_fps), 1, 1000);
         let trimmed_args = get_text(self.edt_args).trim().to_string();
@@ -2441,6 +2505,7 @@ impl LiteApp {
                     {
                         let pause = self.config.auto_attach;
                         if pause {
+                            self.discovery_paused = true;
                             self.set_discovery_timer(false);
                         }
                         let line = fail.format_log(
@@ -2798,9 +2863,7 @@ impl LiteApp {
                             StatusTone::Error,
                         );
                     }
-                    let resume = self.restore_discovery_on_cancel;
                     self.restore_discovery_on_cancel = false;
-                    self.set_discovery_timer(resume && !self.offline && self.config.auto_attach);
                     self.set_poll_exit_timer(
                         self.engine.snapshot_with_text(false).state == EngineState::MonitoringError,
                     );
@@ -3085,6 +3148,7 @@ unsafe extern "system" fn main_wndproc(
                     app.tray_menu_enabled = false;
                     app.sync_paint(&host.paint);
                     app.options_open = true;
+                    app.set_discovery_timer(false);
                     Some(app.config.snapshot())
                 });
                 if let Some(mut cfg_copy) = opts_ctx {
@@ -3098,6 +3162,7 @@ unsafe extern "system" fn main_wndproc(
                                 app.options_open = false;
                                 let safe = !res.failed && res.cleanup_warning.is_none();
                                 app.apply_options_result(cfg_copy, res);
+                                app.refresh_discovery();
                                 if let Some(id) = app.deferred_exit.take() {
                                     let now = app.engine.snapshot_with_text(false);
                                     if safe
@@ -3211,9 +3276,8 @@ unsafe extern "system" fn main_wndproc(
                     (IDC_CHK_AUTO_ATTACH, BN_CLICKED) if !app.loading_ui => {
                         app.cancel_discovery();
                         let checked = is_checked(app.chk_auto_attach);
-                        let offline = app.offline;
                         app.config.auto_attach = checked;
-                        app.set_discovery_timer(!offline && checked);
+                        app.discovery_paused = false;
                         app.discovery.reset(true);
                         if app.save_config_safely() {
                             app.update_status(
@@ -3225,6 +3289,7 @@ unsafe extern "system" fn main_wndproc(
                                 StatusTone::Normal,
                             );
                         }
+                        app.refresh_discovery();
                     }
                     (IDC_CHK_MIN_LAUNCH, BN_CLICKED) if !app.loading_ui => {
                         app.config.minimize_on_launch = is_checked(app.chk_min_launch);
@@ -3243,7 +3308,11 @@ unsafe extern "system" fn main_wndproc(
                     }
                     (IDC_EDT_FPS, EN_CHANGE) if !app.updating_fps && !app.loading_ui => {
                         let raw = get_text(app.edt_fps);
-                        app.input_error = parse_strict_int(&raw, 1, 1000).is_none();
+                        let invalid = parse_strict_int(&raw, 1, 1000).is_none();
+                        if app.input_error != invalid {
+                            app.input_error = invalid;
+                            app.refresh_discovery();
+                        }
                         set_visible(app.lbl_fps_err, app.input_error);
                     }
                     (IDC_EDT_FPS, EN_KILLFOCUS) if !app.updating_fps && !app.loading_ui => {
@@ -3284,13 +3353,13 @@ unsafe extern "system" fn main_wndproc(
             }
         }
         WM_TIMER => match wparam {
-            TIMER_FPS_SAVE => {
+            id if id == app.fps_timer_id => {
                 app.flush_pending_config_save();
             }
-            TIMER_DISCOVERY => {
+            id if app.discovery_timer_on && id == app.discovery_timer_id => {
                 app.start_discover(false, false);
             }
-            TIMER_POLL_EXIT => {
+            TIMER_POLL_EXIT if app.poll_exit_timer_on => {
                 if app.engine.check_tracked_process_exited() {
                     app.set_poll_exit_timer(false);
                 }
@@ -3462,7 +3531,7 @@ fn drain_pending_modals(hwnd: HWND, host: &LiteHost) {
                         if proceed {
                             app.begin_shutdown_sequence(resume_discovery);
                         } else if resume_discovery && !app.offline && app.config.auto_attach {
-                            app.set_discovery_timer(true);
+                            app.refresh_discovery();
                         }
                     }
                     app.sync_paint(&host.paint);
@@ -3574,6 +3643,28 @@ fn drain_pending_modals(hwnd: HWND, host: &LiteHost) {
 #[cfg(test)]
 mod v5_lite_option_tests {
     use super::*;
+
+    #[test]
+    fn v112_discovery_only_while_idle() {
+        for state in [
+            EngineState::Idle,
+            EngineState::GameExited,
+            EngineState::UserStopped,
+        ] {
+            assert!(discovery_idle(state, false));
+            assert!(!discovery_idle(state, true));
+        }
+        for state in [
+            EngineState::Monitoring,
+            EngineState::MonitoringError,
+            EngineState::Launching,
+            EngineState::Initializing,
+            EngineState::Disposing,
+            EngineState::Disposed,
+        ] {
+            assert!(!discovery_idle(state, false));
+        }
+    }
 
     /// F1: exercises the actual UI writeback routine (not INI serialization). Toggling the agent
     /// option must update the in-memory owner immediately so the same session's next launch or

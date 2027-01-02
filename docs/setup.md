@@ -2,13 +2,13 @@
 
 [项目首页](../README.md) · [文档目录](README.md) · [English](setup.en.md)
 
-从 [v1.1.1 发行页](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/tag/v1.1.1) 下载一个程序包。切换版本前，先右键托盘图标退出当前程序。
+从 [v1.1.2 发行页](https://github.com/Sakuralwq/petit-planet-fps-unlocker/releases/tag/v1.1.2) 下载一个程序包。切换版本前，先右键托盘图标退出当前程序。
 
 | 需求 | 下载文件 | 启动方式 |
 | --- | --- | --- |
-| 为当前用户安装标准版 | `PetitPlanetFpsUnlocker-v1.1.1-Setup-x64.exe` | 运行安装向导，可选桌面快捷方式 |
-| 直接运行 Lite | `PetitPlanetFpsUnlocker-v1.1.1-Lite-x64.exe` | 双击单文件 |
-| 免安装使用标准版 | `PetitPlanetFpsUnlocker-v1.1.1-x64.zip` | 完整解压到独立目录，保留所有文件，运行 `PetitPlanetFpsUnlocker.exe` |
+| 为当前用户安装标准版 | `PetitPlanetFpsUnlocker-v1.1.2-Setup-x64.exe` | 运行安装向导，可选桌面快捷方式 |
+| 直接运行 Lite | `PetitPlanetFpsUnlocker-v1.1.2-Lite-x64.exe` | 双击单文件 |
+| 免安装使用标准版 | `PetitPlanetFpsUnlocker-v1.1.2-x64.zip` | 完整解压到独立目录，保留所有文件，运行 `PetitPlanetFpsUnlocker.exe` |
 
 <a id="requirements"></a>
 
@@ -18,11 +18,11 @@
 |---|---|
 | Lite（v1.0.3 和 v1.0.4） | Windows x64、[.NET Framework 4.8](https://dotnet.microsoft.com/en-us/download/dotnet-framework/net48) |
 | Lite（v1.1.0） | Windows x64 · Rust + Win32 原生单文件，无需安装 .NET |
-| Lite（v1.1.1） | Windows x64 · Rust + Win32 原生单文件，无需安装 .NET |
+| Lite（v1.1.2） | Windows x64 · Rust + Win32 原生单文件，无需安装 .NET |
 | 标准版（v1.0.3） | Windows 10 build 19041 或更高版本的 x64 系统、[.NET 10 Desktop Runtime x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0)、[Windows App Runtime x64](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/downloads) |
 | 标准版 Setup 和 ZIP（v1.0.4） | Windows 10 build 19041 或更高版本的 x64 系统、[.NET 10 Runtime x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0)、[Windows App Runtime x64](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/downloads) |
 | 标准版 Setup 和 ZIP（v1.1.0） | Windows 10 build 19041 或更高版本的 x64 系统、[.NET 10 Runtime x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0)、[Windows App Runtime x64](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/downloads) |
-| 标准版 Setup 和 ZIP（v1.1.1） | Windows 10 build 19041 或更高版本的 x64 系统、[.NET 10 Runtime x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0)、[Windows App Runtime x64](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/downloads) |
+| 标准版 Setup 和 ZIP（v1.1.2） | Windows 10 build 19041 或更高版本的 x64 系统、[.NET 10 Runtime x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0)、[Windows App Runtime x64](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/downloads) |
 
 Windows App Runtime 已验证版本为 2.7.2，最低补丁版本尚未确定。
 

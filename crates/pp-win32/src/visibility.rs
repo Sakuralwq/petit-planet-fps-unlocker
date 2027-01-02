@@ -701,6 +701,26 @@ impl Drop for WindowVisibilityTracker {
     }
 }
 
+fn register_events(pid: u32, mut add_hook: impl FnMut(u32, u32, u32)) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EVENT_OBJECT_CLOAKED, EVENT_OBJECT_CREATE, EVENT_OBJECT_LOCATIONCHANGE,
+        EVENT_OBJECT_REORDER, EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_DESKTOPSWITCH,
+        EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART,
+        EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZESTART,
+    };
+    add_hook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, 0);
+    add_hook(EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND, 0);
+    add_hook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, 0);
+    add_hook(EVENT_SYSTEM_DESKTOPSWITCH, EVENT_SYSTEM_DESKTOPSWITCH, 0);
+    add_hook(EVENT_OBJECT_CREATE, EVENT_OBJECT_REORDER, 0);
+    add_hook(
+        EVENT_OBJECT_LOCATIONCHANGE,
+        EVENT_OBJECT_LOCATIONCHANGE,
+        pid,
+    );
+    add_hook(EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED, 0);
+}
+
 fn run_visibility_sta(pid: u32, shared: Arc<TrackerShared>) {
     // SAFETY: STA COM + PerMonitorV2 DPI context for accurate physical-pixel occlusion.
     let com_hr = unsafe { CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32) };
@@ -783,7 +803,7 @@ fn run_visibility_sta(pid: u32, shared: Arc<TrackerShared>) {
     }
 
     let mut hooks: Vec<HWINEVENTHOOK> = Vec::with_capacity(8);
-    let mut add_hook = |first: u32, last: u32, proc_pid: u32| {
+    let add_hook = |first: u32, last: u32, proc_pid: u32| {
         // SAFETY: Out-of-context WinEvent hook installed and later unhooked on this STA thread.
         let h = unsafe {
             SetWinEventHook(
@@ -805,13 +825,7 @@ fn run_visibility_sta(pid: u32, shared: Arc<TrackerShared>) {
             );
         }
     };
-    add_hook(3, 3, 0);
-    add_hook(10, 11, 0);
-    add_hook(16, 17, 0);
-    add_hook(32, 32, 0);
-    add_hook(0x8000, 0x8004, 0);
-    add_hook(0x800B, 0x800B, pid);
-    add_hook(0x8017, 0x8018, 0);
+    register_events(pid, add_hook);
 
     TLS_STATE.with(|cell| {
         *cell.borrow_mut() = Some(PumpState {
@@ -873,6 +887,21 @@ fn run_visibility_sta(pid: u32, shared: Arc<TrackerShared>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn v112_event_registration_routes_minimize_not_dialogs() {
+        let mut calls = Vec::new();
+        register_events(42, |lo, hi, pid| calls.push((lo, hi, pid)));
+        let global = |id| {
+            calls
+                .iter()
+                .any(|&(lo, hi, pid)| pid == 0 && (lo..=hi).contains(&id))
+        };
+        assert!(global(0x16) && global(0x17), "{calls:?}");
+        assert!(!global(0x10) && !global(0x11));
+        assert!(calls.contains(&(0x800B, 0x800B, 42)));
+        assert_eq!(calls.len(), 7);
+    }
 
     #[test]
     fn reentrant_timer_while_tls_state_borrowed_does_not_panic() {

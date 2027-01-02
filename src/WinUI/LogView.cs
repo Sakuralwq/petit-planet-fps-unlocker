@@ -27,11 +27,14 @@ public sealed class DisplayLogItem
 public sealed partial class LogView : UserControl
 {
     private readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromSeconds(5)};
+    private readonly DispatcherTimer search=new(){Interval=TimeSpan.FromMilliseconds(160)};
     private CancellationTokenSource pending;
+    private bool reload;
+    private DisplayLogItem[] display=Array.Empty<DisplayLogItem>();
     private List<LogRow> rows=new();
     private int capacityHint=LogReader.InitialCapacity;
     private bool active;
-    private bool languageDirty, clearing;
+    private bool clearing;
     private ScrollViewer scroll;
     private double lastOffset;
     private Func<string> feedbackProvider;
@@ -45,10 +48,10 @@ public sealed partial class LogView : UserControl
     }
     internal void RefreshLanguage()
     {
+        display=Array.Empty<DisplayLogItem>();
         if(active) Filter();
         else
         {
-            languageDirty=true;
             if(feedbackProvider!=null)Feedback.Text=feedbackProvider();
         }
     }
@@ -56,6 +59,7 @@ public sealed partial class LogView : UserControl
     public LogView()
     {
         InitializeComponent();
+        search.Tick+=(_,_)=>Filter();
         timer.Tick+=(_,_)=>{if(pending==null)Refresh();};
     }
     internal void SetActive(bool value)
@@ -64,7 +68,17 @@ public sealed partial class LogView : UserControl
         active=value;
         Schedule(null,null);
         if(active)Refresh();
-        else pending?.Cancel();
+        else
+        {
+            search.Stop();
+            reload=false;
+            pending?.Cancel();
+            Rows.ItemsSource=null;
+            rows=new();
+            display=Array.Empty<DisplayLogItem>();
+            capacityHint=LogReader.InitialCapacity;
+            SetFeedback(null);
+        }
     }
     private void Schedule(object sender,RoutedEventArgs e)
     {
@@ -76,29 +90,45 @@ public sealed partial class LogView : UserControl
     private async void Refresh()
     {
         if(!active)return;
-        pending?.Cancel();
-        using var request=pending=new CancellationTokenSource();
-        try
+        // The dispatcher owns this slot. Even a cancelled native read must finish
+        // before another starts. Re-sample the latest source once per burst.
+        if(pending!=null){reload=true;return;}
+        do
         {
-            int source=SourceFile.SelectedIndex;
-            var previous=rows;
-            int hint=capacityHint;
-            var (data,nextHint)=await Task.Run(()=>
+            reload=false;
+            using var request=pending=new CancellationTokenSource();
+            try
             {
-                var loaded=LogReader.Load(Log,source,request.Token,previous,hint,out int next);
-                return (loaded,next);
-            });
-            if(request.IsCancellationRequested||!active)return;
-            capacityHint=nextHint;
-            if(languageDirty || !data.SequenceEqual(rows)){languageDirty=false;rows=data;Filter();}
-            else { int count=Rows.Items.Count; SetFeedback(()=>count+Localization.T(" 条")); }
-        }
-        catch(OperationCanceledException){}
-        catch(Exception){if(!request.IsCancellationRequested)SetFeedback(()=>Localization.T("读取失败，请重试。"));}
-        finally{if(request==pending)pending=null;}
+                int source=SourceFile.SelectedIndex;
+                var previous=rows;
+                int hint=capacityHint;
+                var (data,nextHint)=await Task.Run(()=>
+                {
+                    var loaded=LogReader.Load(Log,source,request.Token,previous,hint,out int next);
+                    return (loaded,next);
+                });
+                if(request.IsCancellationRequested||!active||reload)continue;
+                capacityHint=nextHint;
+                if(!data.SequenceEqual(rows))
+                {
+                    rows=data;
+                    display=Array.Empty<DisplayLogItem>();
+                    Filter();
+                }
+                else { int count=Rows.Items.Count; SetFeedback(()=>count+Localization.T(" 条")); }
+            }
+            catch(OperationCanceledException){}
+            catch(Exception){if(!request.IsCancellationRequested&&!reload)SetFeedback(()=>Localization.T("读取失败，请重试。"));}
+            finally{pending=null;}
+        } while(active&&reload);
     }
     private void SelectLevel(object sender,SelectionChangedEventArgs e)=>Filter();
-    private void QueryChanged(object sender,TextChangedEventArgs e)=>Filter();
+    private void QueryChanged(object sender,TextChangedEventArgs e)
+    {
+        if(!active||clearing)return;
+        search.Stop();
+        search.Start();
+    }
     private void Clear(object sender,RoutedEventArgs e)
     {
         clearing=true;
@@ -126,7 +156,7 @@ public sealed partial class LogView : UserControl
     private void Filter()
     {
         if(!active||clearing)return;
-        languageDirty=false;
+        search.Stop();
         HashSet<(LogRow Row,int Ordinal)> selectedKeys=null;
         if(Rows.SelectedItems.Count>0)
         {
@@ -139,10 +169,12 @@ public sealed partial class LogView : UserControl
         var buildText=Build.Text.Trim();
         var queryText=Query.Text.Trim();
         var items=new List<DisplayLogItem>();
-        foreach(var r in rows)
+        if(display.Length!=rows.Count)display=new DisplayLogItem[rows.Count];
+        for(int i=0;i<rows.Count;i++)
         {
-            if(r.MatchText(level,dayText,buildText,queryText,Localization.T) is string text)
-                items.Add(new DisplayLogItem(r,text));
+            var r=rows[i];
+            if(r.MatchText(level,dayText,buildText,queryText,Localization.T,display[i]?.Text) is string text)
+                items.Add(display[i]??=new DisplayLogItem(r,text));
         }
         Rows.ItemsSource=items;
         if(selectedKeys is { Count: >0 })
@@ -180,8 +212,13 @@ public sealed partial class LogView : UserControl
         if(scroll.VerticalOffset<lastOffset-1)Follow.IsChecked=false;
         lastOffset=scroll.VerticalOffset;
     }
-    private string Result(bool selected=false)=>string.Join(Environment.NewLine,
-        Rows.Items.Cast<DisplayLogItem>().Where(r=>!selected||Rows.SelectedItems.Contains(r)).Select(r=>r.Text));
+    private string Result(bool selected=false)
+    {
+        if(search.IsEnabled)Filter();
+        var selection=selected?Rows.SelectedItems.Cast<DisplayLogItem>().ToHashSet():null;
+        return string.Join(Environment.NewLine,Rows.Items.Cast<DisplayLogItem>()
+            .Where(r=>selection==null||selection.Contains(r)).Select(r=>r.Text));
+    }
     private void CopySelection(object sender,RoutedEventArgs e)=>Copy(Result(true));
     private void CopyAll(object sender,RoutedEventArgs e)=>Copy(Result());
     private void Copy(string text)
